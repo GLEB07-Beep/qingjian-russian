@@ -60,9 +60,9 @@ pub use dictionaries::{DEFAULT_DOMAINS, DictionariesConfig};
 pub use emoji_count::EmojiCount;
 pub use font_size::FontSize;
 pub use general::{
-    DEFAULT_KEY_HINT_OPACITY, DEFAULT_PAGE_KEYS, DEFAULT_THEME, GeneralConfig,
+    DEFAULT_KEY_HINT_OPACITY, DEFAULT_PAGE_KEYS, DEFAULT_PAGE_SIZE, DEFAULT_THEME, GeneralConfig,
     LEARNING_LANGUAGE_OFF, MAX_PAGE_SIZE, PAGE_KEY_OPTIONS, UI_LANGUAGE_DEFAULT,
-    UI_LANGUAGE_SYSTEM,
+    UI_LANGUAGE_SYSTEM, slot_label,
 };
 pub use highlight_keys::HighlightKeys;
 pub use key_combo::KeyCombo;
@@ -258,7 +258,7 @@ pub const TEMPLATE: &str = concat!(
 [general]
 # 学习语言（ru 俄语 / en 英语 / ja 日语 / es 西班牙语 / vi 越南语 / de 德语 / off 不显示译文）：候选旁显示哪种语言的译文，要有对应的释义表才生效
 learning_language = "ru"
-# 每页候选数（1–9）
+# 每页候选数（1–10，缺省 9）：调到 10 时第 10 个用数字键 0 选
 page_size = 9
 # 翻页键对：前一个上一页、后一个下一页。可选 "[]"、",." 或 "-="
 # 选 ",." 时组句中逗号句号用于翻页而不是上屏加标点；选 "-=" 时中文组句中的 - 用于翻页，不再进入英文直输段
@@ -268,6 +268,9 @@ appearance = "system"
 # 候选窗口主题（主题 id）：qingjian 青简绿 / system-blue 系统蓝 / wechat 微信绿 / sujian 素笺 / sakura 樱花 / dafeiyu 大肥鱼 / miku 初音未来 / bocchi 波奇酱。只对青简渲染器生效
 theme = "qingjian"
 # 候选窗口排布：vertical 竖排 / horizontal 横排（横排只给高亮候选显示译文）
+# `u` 模式候选旁那行小字（笔顺 / 读音）显不显示。缺省显示：笔画打错位时那里给标准笔顺，
+# 照着就能看出哪一笔敲错了；关掉后候选更干净，也就没有这句提示
+u_mode_stroke_hint = true
 layout = "vertical"
 # 横排时 ↑ / ↓ 把单行展开成 6 行矩阵并换行（一行一页候选），← / → 改为在候选之间移动（拼音光标用 ⌥←/→、⌘←/→），
 # Esc 第一下先收回单行。缺省 false：横排下 ↑ / ↓ 逐个移动高亮、← / → 移动拼音光标，与以前一样。只有 macOS 用
@@ -300,6 +303,8 @@ traditional_variant = "off"
 chinese_first = false
 # 拼写纠错：拼音敲错时给纠正后的候选（nihooma → 你好吗）；敲的拼音照原样读得通时纠正只当备选。false 时只按敲的原样读
 spelling_correction = true
+# 零声母简写：全拼下用 a / e / o 代表对应零声母音节（aquan → 安全、e'liao → 饵料）；可能与全拼重码，缺省关
+zero_initial_abbreviation = false
 # 中文模式下整段是英文词或英文词的开头时给英文候选与补全（hello、compa → company）；false 时中文模式只出中文，英文模式不受影响
 english_in_chinese = true
 # 中文模式下英文候选（精确词 + 补全）最多几个，1–4；1 时只留最靠前的一条
@@ -326,9 +331,9 @@ numpad_digit = "select"
 english_mode = true
 # 连按两次 Shift 切换到的第三输入法：off 不启用 / vietnamese 越南语。当前版本先保存设置，输入法实现完成后生效
 double_shift_input = "off"
-# 初始英文：Windows 是青简启动时，按应用记忆时也用于没有记录的应用；Linux 是新打开的应用和窗口
+# 初始英文：macOS（需勾「单击 Shift」）与 Windows 是青简启动时，按应用记忆时也用于没有记录的应用；Linux 是新打开的应用和窗口
 default_english = false
-# Windows：按应用 exe 名记住中英状态，重启青简后重新使用初始模式
+# macOS（需勾「单击 Shift」）与 Windows：按应用记住中英状态，重启青简后重新使用初始模式
 remember_mode_per_app = false
 # 中文模式下（没在组句时）敲的标点转全角：, . ? ! : ; ( ) 等，数字后面的 . 保持半角。Windows 上悬浮状态条的「，。」格可以点着切；macOS 在偏好设置中选择默认中文标点模式
 full_width_punctuation = true
@@ -348,8 +353,13 @@ punct_commits = false
 aux_code_key = ";"
 # 候选上是否显示码（方括号紧跟在候选词后面，如「鹤[rbm] crane」）。缺省关
 aux_code_show = false
+# 辅码态下码段是否只调顺序、不筛候选：true 时码段对不上的词留到后面，一个都对不上还会按音节拼出提示词。
+# 缺省 false：码段就是过滤器，对不上的词不出，与辅码一直以来的行为一致
+aux_code_weighting = false
 # 候选窗口顶部的拼音行按高亮候选显示带调拼音（gān'gà），应用里的拼音不变；macOS、Windows 用。缺省关
 show_tones = false
+# 长候选（4 字及以上）里与首选不一样的字用主题差异色标出；false 时整条候选同色，不标差异字；macOS、Windows 用。缺省开
+candidate_diff_highlight = true
 # 码段删空后是否留在辅码状态：true 删空后 ; 仍在、候选全部回来，再按一次退格才退出辅码；false 删空即回拼音状态
 aux_code_keep_empty = true
 # 拼音方案：留空或 pinyin 为全拼 / xiaohe 小鹤双拼 / ziranma 自然码 / microsoft 微软双拼 / sogou 搜狗双拼 / abc 智能ABC / xiaolang 小浪双拼 / shoudao 首道双拼 / jiajia 拼音加加 / ziguang 紫光双拼 /
@@ -403,8 +413,10 @@ toggle_punctuation = ""
 toggle_traditional = ""
 # Windows：组句中只看单字，再按一次恢复，上屏完自动回到正常候选；只在打字时拿走这个组合。空串禁用
 single_chars = "ctrl+d"
-# Windows：组句中按词跳，首选整句的第一个词先定下来、候选换成下一个词的；只在打字时拿走这个组合。空串禁用
+# macOS、Windows：组句中按词跳，首选整句的第一个词先定下来、候选换成下一个词的；只在打字时拿走这个组合。空串禁用
 next_word = "ctrl+v"
+# macOS、Windows：组句中按 Ctrl + 字母（macOS 为 ⌃ + 字母）把光标跳到对应首字母的音节前，连按循环；已配的快捷键优先，未匹配到音节时交还应用
+syllable_jump = true
 # Windows：主翻页键之外同时启用的键对，可多选，如 ["[]", ",.", "-="]
 extra_page_keys = []
 # 前缀模式键，只能是 v / u / i 之一且互不相同（这三个字母不是任何拼音音节的开头）
@@ -467,7 +479,9 @@ disabled = []
 enabled = false
 # 用哪个：tongbian 含章·通变（按拼音造句）/ zhiyi 知意（按前文挑首选）；先在设置的「实验功能」里下载（Linux 随包带通变），没下载就不用模型
 name = "tongbian"
-# 知意的档位：saver 省电 / balanced 均衡 / accurate 准确（比的候选更多、看的前文更长，也更费电）
+# 知意用哪一版：zhiyi 1.4V2-Long-L12 / zhiyi-feather zhen-feather-preview-1121，在「实验功能」里下载、切换
+zhiyi_model = "zhiyi"
+# 知意的档位：auto 自动（插电准确、电池均衡、低电量省电）/ saver 省电 / balanced 均衡 / accurate 准确（比的候选更多、看的前文更长，也更费电）
 zhiyi_tier = "balanced"
 # 应用读不到光标前的文字时，拿这个应用、这个输入框里刚打的字当前文；多少秒没打字就不算（0 表示一直算）
 context_memory_seconds = 60

@@ -1,7 +1,7 @@
 //! 快捷候选（搜狗「v 模式」的那一套）：不查词库、由输入本身直接算出来的候选。
 //!
-//! - `rq` / `sj` / `xq`：今天的日期、现在的时间、星期几，插在本地候选第二位起；打全拼出了「日期 / 时间 / 星期」
-//!   这几个词（`riqi`、九宫格的 `7474`）时同样跟在这个词后面（[`keyword_forms`]）。
+//! - `rq` / `sj` / `xq` / `jq` / `jr`：日期、时间、星期、节气、节日。独立拼音缩写优先展示整组；
+//!   全拼候选里的「日期 / 时间 / 星期」仍只在词后跟三种常用写法（[`keyword_forms`]）。
 //! - 表达式键（缺省 `v`）开头进表达式模式：`v1+2` 出 `3` 与 `1+2=3`，`v123` 出中文数字与金额（小写与大写），
 //!   `v123.5` 出小数读法与金额，同样各有小写与大写（一百二十三元五角 / 壹佰贰拾叁元伍角）；
 //!   `v1998-3-8`（四位年份 + 月 + 日，分隔符 `-` / `/` / `.`）出中文日期 `一九九八年三月八日` 与
@@ -14,13 +14,16 @@
 mod base;
 mod bitwise;
 mod calendar;
+mod color;
 mod evaluator;
 pub mod modes;
 mod numeral;
+mod occasions;
 mod stat;
+mod transform;
 mod uuid_forms;
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use crate::candidate::{Candidate, CandidateKind};
 
@@ -46,7 +49,7 @@ pub fn generated_call(body: &str) -> Option<(&'static str, &str)> {
 }
 
 /// 表达式键之后整段是 `uuid` / `ts` 时生成的写法；别的词为 `None`。
-pub fn generated_forms(keyword: &str, args: &str, now: &Zoned) -> Option<Vec<String>> {
+pub fn generated_forms(keyword: &str, args: &str, now: &ZonedDateTime) -> Option<Vec<String>> {
     match keyword {
         UUID_KEYWORD => Some(uuid_forms()),
         TIMESTAMP_KEYWORD => Some(timestamp_forms(now, args)),
@@ -110,7 +113,7 @@ pub fn expression_char(c: char) -> Option<char> {
 }
 
 /// 按输入算快捷候选；不是快捷输入时为空。`expression` 是表达式键；`now` 由调用方给，测试可固定时间。
-pub fn candidates(input: &str, expression: char, now: &Zoned) -> Vec<Candidate> {
+pub fn candidates(input: &str, expression: char, now: &ZonedDateTime) -> Vec<Candidate> {
     candidates_with_modes(input, expression, now, true)
 }
 
@@ -121,44 +124,90 @@ pub fn candidates(input: &str, expression: char, now: &Zoned) -> Vec<Candidate> 
 pub fn candidates_with_modes(
     input: &str,
     expression: char,
-    now: &Zoned,
+    now: &ZonedDateTime,
     sub_modes: bool,
 ) -> Vec<Candidate> {
-    let texts: Vec<String> = match input {
-        "rq" => date_forms(now),
-        "sj" => time_forms(now),
-        "xq" => weekday_forms(now),
-        _ => match input.strip_prefix(expression) {
-            Some(body) => expression_forms(body, now, sub_modes),
-            None => Vec::new(),
-        },
-    };
-    as_candidates(texts)
+    let texts = calendar_forms(input, now)
+        .map(|forms| {
+            forms
+                .into_iter()
+                .map(|text| (text, None))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|| {
+            input
+                .strip_prefix(expression)
+                .map_or_else(Vec::new, |body| expression_forms(body, now, sub_modes))
+        });
+    as_candidates_with(texts)
+}
+
+/// 一条日历快捷：写的键（缩写在全拼下也当拼音用，所以靠 `calendar_forms` 先拦）与生成函数。
+type CalendarForm = (&'static str, fn(&ZonedDateTime) -> Vec<String>);
+
+/// 独立的日历缩写 → 各自的生成函数。加一条缩写只改这张表，不再往 `match` 里塞分支。
+const CALENDAR_FORMS: &[CalendarForm] = &[
+    ("rq", date_forms),
+    ("sj", time_forms),
+    ("xq", weekday_forms),
+    ("jq", solar_term_forms),
+    ("jr", festival_forms),
+];
+
+/// 节气：从今天起接下来 24 个，按距今天数排。
+fn solar_term_forms(now: &ZonedDateTime) -> Vec<String> {
+    occasions::solar_terms(now.date())
+}
+
+/// 节日：公历固定日、按第几个星期几算的、农历的（春节端午中秋这些）以及清明，按距今天数排。
+fn festival_forms(now: &ZonedDateTime) -> Vec<String> {
+    occasions::festivals(now.date())
+}
+
+/// 独立的日历缩写。末尾的分隔符不影响快捷候选，允许重查此刻时间。
+pub(crate) fn calendar_forms(input: &str, now: &ZonedDateTime) -> Option<Vec<String>> {
+    let key = input.trim_end_matches('\'');
+    CALENDAR_FORMS
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, forms)| forms(now))
 }
 
 /// 快捷写法包成候选。
 pub(crate) fn as_candidates(texts: Vec<String>) -> Vec<Candidate> {
+    as_candidates_with(texts.into_iter().map(|text| (text, None)).collect())
+}
+
+/// 同 [`as_candidates`]，每条带一句说明（`vstat` / `vtrans` 的「平均数」「降序」这些）。
+/// 说明进 `reading`：候选窗拿它画右边那行小字，上屏文本不受影响。
+pub(crate) fn as_candidates_with(texts: Vec<(String, Option<String>)>) -> Vec<Candidate> {
     texts
         .into_iter()
-        .map(|text| Candidate {
+        .map(|(text, label)| Candidate {
             text,
             kind: CandidateKind::Shortcut,
             syllables: Vec::new(),
-            reading: None,
+            reading: label,
             translation: None,
             aux_code: None,
         })
         .collect()
 }
 
+/// 打全拼打出来的词 → 对应的快捷写法（`日期` 出 `rq` 那一串）。同样是查表，加一条只改表。
+const KEYWORD_FORMS: &[CalendarForm] = &[
+    ("日期", date_forms),
+    ("时间", time_forms),
+    ("星期", weekday_forms),
+];
+
 /// 打全拼出的词是「日期 / 时间 / 星期」时对应的快捷写法，同 `rq` / `sj` / `xq`；别的词为空。
-pub fn keyword_forms(word: &str, now: &Zoned) -> Vec<String> {
-    match word {
-        "日期" => date_forms(now),
-        "时间" => time_forms(now),
-        "星期" => weekday_forms(now),
-        _ => Vec::new(),
-    }
+pub fn keyword_forms(word: &str, now: &ZonedDateTime) -> Vec<String> {
+    KEYWORD_FORMS
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, forms)| forms(now))
+        .unwrap_or_default()
 }
 
 /// 金额最多几位小数（角、分）。
@@ -166,17 +215,25 @@ const AMOUNT_FRACTION_DIGITS: usize = 2;
 
 /// 表达式键之后的部分：一个数出中文数字与金额，四位年份加月日的日期出日期写法，其余当四则运算出结果与「算式=结果」。
 /// 顺序是要紧的：`1998` 与 `1998.3` 是数字与小数，先于日期；四位年份的 `1998-3-8` 才当日期，落在算式之前。
-fn expression_forms(body: &str, now: &Zoned, sub_modes: bool) -> Vec<String> {
+fn expression_forms(
+    body: &str,
+    now: &ZonedDateTime,
+    sub_modes: bool,
+) -> Vec<(String, Option<String>)> {
     // 子模式优先：`bit:` 这些带冒号的，认出来就只走那一条，不再按四则去猜
     if sub_modes && let Some(mode) = modes::parse(body) {
         return mode_forms(mode);
     }
-    let mut forms = number_forms(body).unwrap_or_default();
+    let mut forms: Vec<(String, Option<String>)> = number_forms(body)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|text| (text, None))
+        .collect();
     // 日期与数字可以并存：`v1234.5` 既是一千二百三十四点五，也可以是 1234 年 5 月，
     // 后者排在后面，不抢前面的常用读法
     let mut dated = false;
     if let Some(date_forms) = input_date_forms(body, now) {
-        forms.extend(date_forms);
+        forms.extend(date_forms.into_iter().map(|text| (text, None)));
         dated = true;
     }
     if !forms.is_empty() {
@@ -186,19 +243,19 @@ fn expression_forms(body: &str, now: &Zoned, sub_modes: bool) -> Vec<String> {
             && let Some(result) = evaluate(body)
             && result != body.trim()
         {
-            forms.push(result.clone());
-            forms.push(format!("{body}={result}"));
+            forms.push((result.clone(), None));
+            forms.push((format!("{body}={result}"), None));
         }
         return forms;
     }
     match evaluate(body) {
-        Some(result) => vec![result.clone(), format!("{body}={result}")],
+        Some(result) => vec![(result.clone(), None), (format!("{body}={result}"), None)],
         None => Vec::new(),
     }
 }
 
 /// 子模式的候选。
-fn mode_forms(mode: modes::Mode<'_>) -> Vec<String> {
+fn mode_forms(mode: modes::Mode<'_>) -> Vec<(String, Option<String>)> {
     match mode {
         // 生成型（`uuid` / `ts`）由 Engine 走 `generated_candidates`：随机值与时刻要按组句缓存，
         // 不能每次查询都重算。走到这里说明是别处直接调 `shortcut::candidates`，给空即可
@@ -207,20 +264,34 @@ fn mode_forms(mode: modes::Mode<'_>) -> Vec<String> {
             let Some(result) = bitwise::evaluate(body, width) else {
                 return Vec::new();
             };
-            let forms = result.forms();
+            let forms: Vec<String> = result.forms();
             // 与老四则的 `1+2=3` 同一套：第二条就是「敲的式子 = 结果」
-            match forms.first() {
+            let forms = match forms.first() {
                 Some(first) if !body.contains('=') && body.trim() != first.as_str() => {
                     let mut out = vec![first.clone(), format!("{body}={first}")];
                     out.extend(forms.into_iter().skip(1));
                     out
                 }
                 _ => forms,
-            }
+            };
+            forms.into_iter().map(|text| (text, None)).collect()
         }
-        modes::Mode::Base { args } => base::forms(args),
-        modes::Mode::Stat { args } => stat::forms(args),
+        modes::Mode::Base { args } => base::forms(args)
+            .into_iter()
+            .map(|text| (text, None))
+            .collect(),
+        modes::Mode::Stat { args } => labeled(stat::forms(args)),
+        modes::Mode::Color { args } => labeled(color::forms(args)),
+        modes::Mode::Trans { args } => labeled(transform::forms(args)),
     }
+}
+
+/// `(值, 说明)` 对 → 带说明的候选文本；说明进候选右边那行小字。
+fn labeled(pairs: Vec<(String, String)>) -> Vec<(String, Option<String>)> {
+    pairs
+        .into_iter()
+        .map(|(value, label)| (value, Some(label)))
+        .collect()
 }
 /// 单个非负数（`123`、`123.5`）：中文数字在前，金额在后；小数超过两位没有金额写法。
 /// 末尾刚敲了 `.`（`123.`）按整数给，候选不闪。
@@ -273,10 +344,10 @@ mod tests {
         assert!(!could_be_unicode("sangemu"));
     }
 
-    fn now() -> Zoned {
+    fn now() -> ZonedDateTime {
         date(2026, 9, 3)
             .at(19, 6, 23, 0)
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
             .unwrap()
     }
 
@@ -289,14 +360,16 @@ mod tests {
 
     #[test]
     fn calendar_shortcuts() {
-        // 前三条是原有顺序，不动；后面是补的各种写法
+        // 头三个会紧跟本地首选，放的是日常最常用的三种写法
         let rq = texts("rq");
-        assert_eq!(&rq[..3], ["2026年9月3日", "2026-09-03", "2026/09/03"]);
+        assert_eq!(&rq[..3], ["2026年9月3日", "2026-09-03", "9月3日"]);
+        assert!(rq.contains(&"2026/09/03".to_owned()), "{rq:?}");
         assert!(rq.contains(&"2026年9月3日 星期四".to_owned()), "{rq:?}");
+        assert!(rq.contains(&"2026年9月3号".to_owned()), "{rq:?}");
         assert!(rq.contains(&"20260903".to_owned()), "{rq:?}");
         assert!(rq.contains(&"二〇二六年九月三日".to_owned()), "{rq:?}");
         let sj = texts("sj");
-        assert_eq!(&sj[..3], ["19:06", "19:06:23", "19点06分"]);
+        assert_eq!(&sj[..3], ["19:06", "19点06分", "19:06:23"]);
         assert!(sj.contains(&"19:06:23.000".to_owned()), "{sj:?}");
         assert!(sj.contains(&"20260903190623".to_owned()), "{sj:?}");
         // Unix 秒 / 毫秒不混在 `sj` 里，要时间戳敲 `vts`
@@ -527,7 +600,7 @@ mod tests {
     fn now_and_offsets() {
         // 测试把「现在」固定在 2026-09-03（见 tests::now）
         let today = texts("vnow");
-        assert_eq!(today[0], "二〇二六年九月三日", "{today:?}");
+        assert_eq!(today, texts("rq"));
         assert!(today.iter().any(|t| t == "2026-09-03"), "{today:?}");
         assert!(texts("vnow+4").iter().any(|t| t == "2026-09-07"));
         assert!(texts("vnow-4").iter().any(|t| t == "2026-08-30"));

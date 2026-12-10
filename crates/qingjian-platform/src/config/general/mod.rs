@@ -8,8 +8,20 @@ use super::{
 };
 use crate::code_schemes::{self, WUBI86};
 
-/// 每页最多几个候选：数字键只有 1–9。
-pub const MAX_PAGE_SIZE: usize = 9;
+/// 每页最多几个候选：数字键 1–9 之外，`0` 代表第 10 个。
+pub const MAX_PAGE_SIZE: usize = 10;
+
+/// 当前页第 `position` 格（从 0 数）的角标：与数字键一致，第 10 格写 `0`。
+pub fn slot_label(position: usize) -> String {
+    if position + 1 == MAX_PAGE_SIZE {
+        "0".to_owned()
+    } else {
+        (position + 1).to_string()
+    }
+}
+
+/// 全新安装的每页候选数。缺省仍是 9：要 10 个的自己去设置里调。
+pub const DEFAULT_PAGE_SIZE: usize = 9;
 
 /// 翻页键对的可选值，第一项是缺省：第一个键向前、第二个向后。
 /// 缺省不用 `,` `.`：组句中敲逗号句号应该把首选上屏再补一个全角标点（`nihao,zaima` 一气打完），
@@ -41,7 +53,10 @@ pub struct GeneralConfig {
     /// 候选窗口顶部的拼音行按高亮候选显示带调拼音（`gān'gà`），应用里的拼音不变。缺省关。
     pub show_tones: bool,
 
-    /// 每页候选数，1–9。
+    /// 长候选（4 字及以上）里与首选不一样的字用主题差异色标出。缺省开；关掉后整条候选同色。
+    pub candidate_diff_highlight: bool,
+
+    /// 每页候选数，1–[`MAX_PAGE_SIZE`]（缺省 9）。
     pub page_size: usize,
 
     /// 翻页键对，两个字符：前一个上一页、后一个下一页。
@@ -54,6 +69,14 @@ pub struct GeneralConfig {
 
     /// 候选窗口主题 id（主题目录名），读用 [`Self::theme_id`]。旧写法里这一项是外观，见上。
     pub theme: String,
+
+    /// 单打 `rq` / `sj` / `xq` / `jq` / `jr` 时，把整组写法排到词的前面。
+    /// 缺省关：只用简拼的人（`sj` 想打「手机」）会整页看不到词。
+    pub calendar_shortcuts_first: bool,
+
+    /// `u` 模式候选旁看不看那行笔顺 / 读音小字。缺省看：笔画打错位时那里给标准笔顺，
+    /// 用户照着就能看出自己哪一笔敲错了。
+    pub u_mode_stroke_hint: bool,
 
     /// 候选窗口竖排 / 横排。
     pub layout: LayoutMode,
@@ -101,6 +124,10 @@ pub struct GeneralConfig {
     /// 敲的拼音照原样读得通时纠正只当备选，不排第一。关掉后只按敲的原样（与模糊音）读，学过的敲错也不再用。
     pub spelling_correction: bool,
 
+    /// 零声母简写：全拼下零声母音节可以用韵头的单韵母代表（`aquan` → 安全、`e'liao` → 饵料）。
+    /// 缺省关，关着时切分与不带这个功能完全一致 —— 简拼本来就有歧义，要不要多这一条让用户自己定。
+    pub zero_initial_abbreviation: bool,
+
     /// 中文模式下整段是英文词或英文词的开头时给英文候选与补全（`hello`、`compa` → company）。关掉中文模式只出中文，英文模式照旧。
     pub english_in_chinese: bool,
 
@@ -137,10 +164,10 @@ pub struct GeneralConfig {
     /// 关掉后青简保持中文模式，切换键与语言栏按钮都不再切过去；要打英文请用系统快捷键切到别的输入法。
     pub english_mode: bool,
 
-    /// 默认英文：Windows 是首次使用时，按应用记忆时用于没有记录的应用；Linux 是每个新输入上下文。
+    /// 默认英文：macOS（勾了「单击 Shift」时）与 Windows 是首次使用时，按应用记忆时用于没有记录的应用；Linux 是每个新输入上下文。
     pub default_english: bool,
 
-    /// Windows：按应用 exe 名记住中英状态，仅保存在本次 Server 运行期间。
+    /// macOS（勾了「单击 Shift」时按 bundle identifier）与 Windows（按 exe 名）：按应用记住中英状态，仅保存在本次运行期间。
     pub remember_mode_per_app: bool,
 
     /// 连按两次 Shift 时切换到的第三输入法；缺省关。当前先保存用户选择，运行时接入随第三输入法实现补上。
@@ -173,6 +200,10 @@ pub struct GeneralConfig {
 
     /// 候选上是否显示码（与译文拼成一条注记）。缺省关：竖排会挤、横排更难放下。
     pub aux_code_show: bool,
+
+    /// 辅码态下码段只调顺序、不筛候选：对不上码的词留到后面，一个都对不上时按音节拼出提示词
+    /// （`fuma;chefu` 是「辅」＝车＋甫）。缺省关，此时码段是过滤器，与辅码一直以来的行为一致。
+    pub aux_code_weighting: bool,
 
     /// 码段删空后是否留在辅码态：开（缺省）时 `;` 仍在、候选全部回来，空码段再按一次退格才退出；
     /// 关则删空即回纯拼音态。
@@ -268,10 +299,13 @@ impl Default for GeneralConfig {
             learning_language: "ru".to_owned(),
             translation_pos: true,
             show_tones: false,
-            page_size: MAX_PAGE_SIZE,
+            candidate_diff_highlight: true,
+            page_size: DEFAULT_PAGE_SIZE,
             page_keys: PAGE_KEY_OPTIONS[0].to_owned(),
             appearance: Some(Appearance::default()),
             theme: DEFAULT_THEME.to_owned(),
+            calendar_shortcuts_first: false,
+            u_mode_stroke_hint: true,
             layout: LayoutMode::default(),
             horizontal_grid: false,
             grid_page_keys: false,
@@ -286,6 +320,7 @@ impl Default for GeneralConfig {
             english_candidates: true,
             chinese_first: false,
             spelling_correction: true,
+            zero_initial_abbreviation: false,
             english_in_chinese: true,
             english_max_in_chinese: qingjian_core::ENGLISH_CANDIDATES_MAX,
             english_min_position: 1,
@@ -308,6 +343,7 @@ impl Default for GeneralConfig {
             punct_commits: false,
             aux_code_key: qingjian_core::DEFAULT_AUX_CODE_KEY.to_string(),
             aux_code_show: false,
+            aux_code_weighting: false,
             aux_code_keep_empty: true,
             scheme: String::new(),
             shuangpin_raw_preedit: false,
@@ -507,7 +543,7 @@ impl GeneralConfig {
             .clamp(1, qingjian_core::ENGLISH_CANDIDATES_MAX)
     }
 
-    /// 夹到 1–9 的英文最高位次；1 即不限制。
+    /// 夹到 1–[`MAX_PAGE_SIZE`] 的英文最高位次；1 即不限制。
     pub fn english_min_position(&self) -> usize {
         self.english_min_position.clamp(1, MAX_PAGE_SIZE)
     }

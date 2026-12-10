@@ -6,10 +6,12 @@
 
 mod char_table;
 mod compose;
+mod context;
 mod finished;
 mod job;
 mod model;
 mod ranker;
+mod recent;
 mod request;
 mod score;
 mod tier;
@@ -18,16 +20,18 @@ mod worker;
 use std::sync::Arc;
 
 use super::input_log::ChoiceNote;
-use super::{Engine, Learner, take_last_chars};
+use super::{Engine, Learner};
 use crate::sentence::{LanguageModel, segment_text};
 use crate::{Candidate, CandidateKind};
 
+use crate::engine::keys::take_last_chars;
 pub use char_table::CharTable;
 pub(crate) use compose::ComposeRequest;
 use finished::Finished;
 use job::Job;
 pub use model::ChoiceModel;
 pub(crate) use ranker::ChoiceRanker;
+pub(in crate::engine) use recent::RecentPicks;
 pub(crate) use request::ChoiceRequest;
 pub use score::ChoiceScore;
 pub use tier::ChoiceTier;
@@ -35,8 +39,10 @@ pub use tier::ChoiceTier;
 /// 最多看前这么多条候选（知意 `laya` 的 2 × 每页 9 条），各档在这以内取。
 const WINDOW: usize = 18;
 
-/// 用户选过的词至少这么多字，选择次数才压过模型（[`Engine::chosen_long_word`]）。
-const CHOSEN_WORD_MIN_CHARS: usize = 4;
+/// 选词模型重排里，用户选过的词库词至少这么多字才无条件压过模型（[`Engine::chosen_long_word`]）；
+/// 两字词库词在有上下文时仍交给选词模型裁决（`shiyong` 选过 使用，这次要 是用）。
+/// 本地整句插入（`Engine::chosen_word_beats_sentence`）也以此为单次即可优先的长词门槛。
+pub(in crate::engine) const CHOSEN_WORD_MIN_CHARS: usize = 3;
 
 /// 至少这么多条可比的才重排。
 const MIN_CANDIDATES: usize = 2;
@@ -66,9 +72,6 @@ const CHINESE_RANK_LOG_PROB: [f64; WINDOW] = [
 
 /// 英文候选同上：冻结日志 269 次英文上屏。
 const ENGLISH_RANK_LOG_PROB: [f64; 5] = [-0.171, -3.02, -3.02, -4.561, -5.659];
-
-/// 整句词图里字分布得分的权重。
-const EMISSION_WEIGHT: f64 = 0.5;
 
 /// 字分布里一个字的最低分：字表外的字、概率极小的字都按它算，免得一个字把整条路径拖死。
 const EMISSION_FLOOR: f64 = -12.0;
@@ -120,10 +123,14 @@ impl Engine {
         // 英文模式只比英文补全，和敲的一样的那个词留在原位；中文模式只比中文，夹在里面的英文词、emoji 不动
         let mut whole: Vec<(usize, Vec<u32>)> = Vec::new();
         // 敲错边读出的备选不比：知意把 `suran` 的 虽然 当成 `su` 是 `sui` 的简拼对齐上，重排里的语言模型分与位置先验
-        // 只看词常不常用，会把它顶到用户敲对的 肃然 前面（上屏 → 商品、这俩 → 这里 都是这么丢的）
+        // 只看词常不常用，会把它顶到用户敲对的 肃然 前面（上屏 → 商品、这俩 → 这里 都是这么丢的）。
+        // 用户在这串键下手动降权的候选也不参与重排，避免选词模型把刚降权的词又拉回首位。
         let corrected = self.corrected_alternates.borrow();
+        let scope = self.composition.scope();
         for (index, candidate) in items.iter().enumerate().take(self.choice_tier.window()) {
-            if corrected.contains(&candidate.text) {
+            if corrected.contains(&candidate.text)
+                || self.learner.demotion(scope, &candidate.text) > 0
+            {
                 continue;
             }
             let units = match candidate.kind {
@@ -230,9 +237,9 @@ impl Engine {
         }
     }
 
-    /// 用户在这串键下选得比模型挑的 `best` 多的长词（在 `whole` 里的序号）：模型看不到个人学习，
-    /// 语言模型又不认识 多孩家庭 这种词库词，按分数它每次都输给拆开换字的 多还家庭。短词不这样，
-    /// 同一串键这次要词还是要整句由上下文定（`shiyong` 选过 使用，这次要 是用）。
+    /// 用户在这串键下选得比模型挑的 `best` 多的三字及以上词或整句、或用户自造词（在 `whole` 里的序号）：
+    /// 模型看不到个人学习，语言模型又不认识 左上角、多孩家庭、未侵权 或自造短词（清简、奶龙），按分数它们每次都输给
+    /// 模型偏爱的候选。普通两字词库词不这样，同一串键这次要词还是要整句由上下文定（`shiyong` 选过 使用，这次要 是用）。
     fn chosen_long_word(
         &self,
         items: &[Candidate],
@@ -244,8 +251,16 @@ impl Engine {
         (0..whole.len())
             .filter(|&k| {
                 let candidate = &items[whole[k].0];
-                candidate.kind == CandidateKind::Chinese
-                    && candidate.text.chars().count() >= CHOSEN_WORD_MIN_CHARS
+                match candidate.kind {
+                    CandidateKind::Chinese => {
+                        candidate.text.chars().count() >= CHOSEN_WORD_MIN_CHARS
+                            || self.is_user_word(candidate)
+                    }
+                    CandidateKind::Sentence => {
+                        candidate.text.chars().count() >= CHOSEN_WORD_MIN_CHARS
+                    }
+                    _ => false,
+                }
             })
             .max_by_key(|&k| weight(k))
             .filter(|&k| weight(k) > weight(best))
@@ -346,7 +361,7 @@ impl Engine {
     }
 }
 
-/// 词 `text`（从第 `start` 个音节起，读音 `syllables`）在字分布里的得分，乘 [`EMISSION_WEIGHT`]：
+/// 词 `text`（从第 `start` 个音节起，读音 `syllables`）在字分布里的得分，乘这张表的 [`CharTable::weight`]：
 /// 读音与敲的一致的字按「比这个位置最好的字差多少」算（下限 [`EMISSION_FLOOR`]）；敲错边、模糊音改过读音的字
 /// 字分布是按敲的音节出的、说明不了它，固定扣 [`ALTERED_EMISSION`]，取舍交给原来的纠错代价。
 pub(in crate::engine) fn char_emission(
@@ -379,7 +394,7 @@ pub(in crate::engine) fn char_emission(
                 .max(EMISSION_FLOOR)
         })
         .sum::<f64>()
-        * EMISSION_WEIGHT
+        * table.weight()
 }
 
 /// 字分布的缓存键：前文与音节串（敲全的音节后跟 `|`，没敲全的跟 `~`）。

@@ -50,6 +50,10 @@ pub struct ShortcutConfig {
     /// 没在打字时打开符号面板的翻译组（缺省 Ctrl+Alt+Y，macOS 是 ⌃⌥Y；需要云服务开着）。
     pub translate_panel: KeyCombo,
 
+    /// 组句中按这个键，朗读当前高亮的候选；缺省不绑定，要在设置里或配置里显式指定才生效，空串关闭。
+    #[serde(with = "super::optional_key_combo")]
+    pub pronounce: Option<KeyCombo>,
+
     /// 呼出剪贴板面板（实验功能，Windows 用），见 [`super::ClipboardConfig`]。
     pub clipboard: KeyCombo,
 
@@ -63,10 +67,19 @@ pub struct ShortcutConfig {
     #[serde(with = "super::optional_key_combo")]
     pub single_chars: Option<KeyCombo>,
 
-    /// 组句中按词跳（Windows 用）：首选整句的第一个词先定下来，候选换成从下一个词起的，改长句中间的词不用挪光标。
+    /// 组句中按词跳（macOS、Windows 用）：首选整句的第一个词先定下来，候选换成从下一个词起的，改长句中间的词不用挪光标。
     /// 空串禁用。只在组句时拿走这个组合（缺省 Ctrl + V，没在打字时照常粘贴）。
     #[serde(with = "super::optional_key_combo")]
     pub next_word: Option<KeyCombo>,
+
+    /// 组句中按 `Ctrl + 字母`（macOS 为 `⌃ + 字母`）将光标跳到对应首字母的音节前（macOS、Windows 用）。
+    /// 缺省开；已启用的显式组合键（单字模式、按词跳、Emacs 候选键等）优先；未匹配到音节时交还应用。
+    pub syllable_jump: bool,
+
+    /// 以词定字（Windows 用）：组句中按下取高亮候选的第一个字，带 Shift 取最后一个字。
+    /// 缺省关（空串）：这是要额外记的组合键，不给用户硬塞。不能与翻页键撞。
+    #[serde(with = "super::optional_key_combo")]
+    pub pick_char: Option<KeyCombo>,
 
     /// 组句时上屏高亮候选的键（Windows、Linux 用），缺省不带 Shift 的空格。详见 [`CommitKey`]。
     pub commit_candidate: CommitKey,
@@ -106,10 +119,13 @@ impl Default for ShortcutConfig {
             translate_selection,
             predict: KeyCombo::PREDICT_DEFAULT,
             translate_panel: KeyCombo::TRANSLATE_PANEL_DEFAULT,
+            pronounce: None,
             clipboard: KeyCombo::CLIPBOARD_DEFAULT,
             toggle_traditional: None,
             single_chars: Some(KeyCombo::SINGLE_CHARS_DEFAULT),
             next_word: Some(KeyCombo::NEXT_WORD_DEFAULT),
+            syllable_jump: true,
+            pick_char: None,
             commit_candidate: CommitKey::SPACE,
             commit_raw: CommitKey::ENTER,
         }
@@ -224,6 +240,7 @@ mod tests {
     fn next_word_shortcut_defaults_to_ctrl_v_and_can_be_disabled() {
         let default: ShortcutConfig = toml::from_str("").unwrap();
         assert_eq!(default.next_word, Some(KeyCombo::NEXT_WORD_DEFAULT));
+        assert!(default.syllable_jump);
         for text in ["", "ctrl+v", "ctrl+shift+j"] {
             let config: ShortcutConfig = toml::from_str(&format!("next_word = {text:?}")).unwrap();
             let restored: ShortcutConfig =
@@ -231,6 +248,10 @@ mod tests {
             assert_eq!(restored.next_word, config.next_word);
             assert_eq!(config.next_word.is_none(), text.is_empty());
         }
+        let off: ShortcutConfig = toml::from_str("syllable_jump = false").unwrap();
+        assert!(!off.syllable_jump);
+        let restored: ShortcutConfig = toml::from_str(&toml::to_string(&off).unwrap()).unwrap();
+        assert!(!restored.syllable_jump);
     }
 
     #[test]

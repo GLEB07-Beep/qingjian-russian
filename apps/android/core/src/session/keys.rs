@@ -125,20 +125,13 @@ impl Session {
         self.refresh(commit)
     }
 
-    /// 删掉第 `index` 个候选：用户词整删，词库词清学习记录；结果写进帧的 `notice`。
+    /// 删掉第 `index` 个候选：用户词整删，词库词与整句清学习记录；结果写进帧的 `notice`。
     pub fn forget(&mut self, index: usize) -> Frame {
         let Some(candidate) = self.candidates.items.get(index).cloned() else {
             return self.refresh(String::new());
         };
         let forgotten = self.engine.forget(&candidate);
-        let text = &candidate.text;
-        let notice = if forgotten.user_word {
-            format!("已删除用户词「{text}」")
-        } else if forgotten.learning {
-            format!("已忘掉对「{text}」的学习记录")
-        } else {
-            format!("「{text}」是词库里的词，没什么可删")
-        };
+        let notice = forgotten.describe(&candidate.text);
         let mut frame = self.refresh(String::new());
         frame.notice = notice;
         frame
@@ -197,9 +190,9 @@ impl Session {
         frame
     }
 
-    /// 候选条上放着上屏名字后的电话邮箱、或清空后的「撤销」：删除键、重输键先只收起它们，不动输入框里的字。
+    /// 候选条上放着上屏名字后的电话邮箱、上屏后的联想词、或清空后的「撤销」：删除键、重输键先只收起它们，不动输入框里的字。
     pub fn has_offer(&self) -> bool {
-        self.after_contact.is_some() || self.cleared.is_some()
+        self.after_contact.is_some() || self.after_commit.is_some() || self.cleared.is_some()
     }
 
     fn offer_undo(&mut self, text: String, frame: &mut Frame) {

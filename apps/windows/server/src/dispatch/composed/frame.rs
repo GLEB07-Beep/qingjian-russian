@@ -151,7 +151,10 @@ impl Router {
                 translation_pos: self.config.translation_pos,
                 english_reading_ipa: self.config.show_english_pronunciation,
                 sentence: None,
-                notice: self.notice.clone(),
+                notice: self
+                    .notice
+                    .clone()
+                    .or_else(|| self.engine.mode_hint().map(str::to_owned)),
                 symbol_panel: false,
                 panel_text_box: false,
                 differs: Vec::new(),
@@ -212,12 +215,16 @@ impl Router {
                             0,
                         ),
                     };
-                let differs = match layout.candidate(0) {
-                    Some(lead) => items
-                        .iter()
-                        .map(|candidate| differs_from_lead(lead, candidate))
-                        .collect(),
-                    None => Vec::new(),
+                let differs = if self.config.candidate_diff_highlight {
+                    match layout.candidate(0) {
+                        Some(lead) => items
+                            .iter()
+                            .map(|candidate| differs_from_lead(lead, candidate))
+                            .collect(),
+                        None => Vec::new(),
+                    }
+                } else {
+                    Vec::new()
                 };
                 let mut candidates = CandidateList { items };
                 self.engine.annotate(&mut candidates);
@@ -247,7 +254,10 @@ impl Router {
                     translation_pos: self.config.translation_pos,
                     english_reading_ipa: self.config.show_english_pronunciation,
                     sentence: self.sentence.clone(),
-                    notice: self.notice.clone(),
+                    notice: self
+                        .notice
+                        .clone()
+                        .or_else(|| self.engine.mode_hint().map(str::to_owned)),
                     symbol_panel: false,
                     panel_text_box: false,
                     differs,

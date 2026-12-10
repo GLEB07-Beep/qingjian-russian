@@ -23,6 +23,7 @@ mod gloss;
 mod held;
 mod input_log;
 mod key_hint;
+mod keys;
 mod learning;
 mod marked;
 mod mode_keys;
@@ -86,8 +87,8 @@ use crate::correction::{Correction, TypoCosts};
 use crate::emoji::EmojiTable;
 use crate::fuzzy::FuzzyRules;
 use crate::history::InputHistory;
+use crate::nine_key::Keypad;
 use crate::panel::{NoPanelHistory, PanelGroup, PanelHistory, SymbolPanel, TranslationCache};
-use crate::parser::{self, ParseError, Segmentation};
 use crate::punctuation::Punctuation;
 use crate::sentence::{self, Interpolation, LanguageModel, NoLanguageModel, SentenceScorer};
 use crate::shuangpin::Layout;
@@ -105,12 +106,16 @@ pub struct Engine {
     /// 前缀模式键（表达式 / 问字）。
     modes: ModeKeys,
 
+    /// 辅码态是否「只调顺序、不筛候选」（配置 `[general] aux_code_weighting`，缺省关）。
+    aux_weighting: bool,
+    /// 单打日历缩写时整组是否压到词前面（配置 `[general] calendar_shortcuts_first`，缺省不压）。
+    calendar_group_first: bool,
+    /// `u` 模式候选旁看不看那行笔顺 / 读音小字（配置 `[general] u_mode_stroke_hint`，缺省看）。
+    u_stroke_hint: bool,
+
     /// 附加词库（领域词库、用户导入的），与主词库一起查词、一起进整句词图；不参与语言模型（它们没有 bigram，
     /// 走词频兜底）。壳按用户目录 `dicts/` 与配置 `[dictionaries]` 装配。
     extra_dictionaries: Vec<Dictionary>,
-
-    /// 从三元模型词表补出的词（补充词库），壳在接上三元模型时装配。单放一格：附加词库随导入 / 开关整个换掉，它不跟着换。
-    model_words: Option<Dictionary>,
 
     /// 内置的符号、emoji 名字（尖括号、笑死），带上 emoji 表时启用：词库里没有它们，不收就打不出这个词、也就配不上符号。
     companion_words: Option<&'static Dictionary>,
@@ -236,6 +241,9 @@ pub struct Engine {
     /// 最新的在末尾，最多留 [`RECENT_COMMITS`] 条。
     recent_commits: Vec<LastCommit>,
 
+    /// 按输入串记的最近几次纠正选出的单字，给没接选词模型时的调序用（[`choice::RecentPicks`]）。
+    recent_picks: choice::RecentPicks,
+
     /// 本次 commit 里记下的词转移，commit 结束时搬进 `last_commit`。
     recording: Vec<Transition>,
 
@@ -281,6 +289,15 @@ pub struct Engine {
     /// 上一记退格是不是正好把组句删空了：下一记如果是自动重复就吞掉，
     /// 别让它接着删应用里已经上屏的字。
     backspace_emptied: bool,
+
+    /// 紧跟着的这一次 `commit` 是「只上屏第几个字」挑出来的（见 [`Self::pick_char`]）。
+    /// 挑字是用户明确的意图声明：上屏的那个字要算选过一次，整段拼音选完时合成词也算数，
+    /// 但**不从原候选继承译词**——用户没选那个词，不该顺带记它的词汇。
+    picked_char: bool,
+
+    /// 这一笔挑的那个字的**自己的**音节（「交易中心」挑「易」是 `yi`）：学习按它记，
+    /// 不吃整段前缀。吃掉多少拼音另按候选带的前缀算，见 `Engine::pick_char`。
+    picked_syllable: Option<String>,
 
     /// 输入统计用的键数与打字时长。
     typing: statistics::Typing,
@@ -358,8 +375,11 @@ pub struct Engine {
     /// 注音模式开关，開著時緩衝區裡是注音大千鍵位，查詞前先解成拼音（見 [`crate::zhuyin`]）。
     zhuyin: bool,
 
-    /// 九宫格方案：缓冲区里是数字键（可混着已选定的字母），见 [`crate::nine_key`]。
+    /// 九宫格 / 十四键方案：缓冲区里是键码（可混着已选定的字母），见 [`crate::nine_key`]。
     nine_key: bool,
+
+    /// 开着 `nine_key` 时是哪种键盘。
+    keypad: Keypad,
 
     /// 九宫格要保住的读法：(当时的缓冲区, 各音节在缓冲区里的起点与写法)。退格把选定的音节退回成数字、
     /// 点拼音行把光标挪进中间时记下；之后只删键或挪光标时候选与拼音行仍按这些写法排
@@ -457,6 +477,11 @@ const ENGLISH_MODE_CANDIDATES: usize = 18;
 
 /// 英文补全至少要几个字母：太短的前缀谁都像。
 const MIN_COMPLETION_LETTERS: usize = 3;
+
+/// 中文模式下随包英文词表补全的最低词频（Zipf × 1000，对应 Zipf 3.0 即百万分之一）：
+/// 滤掉 `WSMan` / `Shijiazhuang` / `Wodehouse` / `danseuse` 这类冷门专名与生僻词对简拼和半打拼音的干扰；
+/// 个人英文词表（用户用过的词）不受此门槛限制。
+const MIN_COMPLETION_FREQUENCY: u32 = 3000;
 
 /// 整段末尾当英文词的尾段至少几个字母，前面的拼音头至少几个字母（见 `query::EnglishTail`）。
 const MIN_ENGLISH_TAIL_LETTERS: usize = 2;
@@ -561,15 +586,24 @@ pub const NEURAL_MARGIN: f64 = f64::INFINITY;
 pub const RESCORE_CONTEXT_CHARS: usize = 64;
 
 impl Engine {
+    /// 零声母简写开关（`[general] zero_initial_abbreviation`，缺省关）。
+    ///
+    /// 关着时切分与不带这个功能完全一致；打开后 `aquan` 才出「安全」、`e'liao` 才出「饵料」。
+    pub fn set_zero_initial_abbreviation(&mut self, on: bool) {
+        crate::parser::set_zero_initial_abbreviation(on);
+    }
+
     pub fn new(dictionary: Dictionary) -> Self {
         Self {
             dictionary,
+            u_stroke_hint: true,
             extra_dictionaries: Vec::new(),
-            model_words: None,
             companion_words: None,
             translator: Box::new(NoTranslator),
             english_translator: Box::new(NoTranslator),
             modes: ModeKeys::default(),
+            aux_weighting: false,
+            calendar_group_first: false,
             learner: learning::MutedLearner::new(Box::new(NoLearner)),
             composition: Composition::default(),
             english: None,
@@ -611,6 +645,7 @@ impl Engine {
             span_cache: std::cell::RefCell::new(sentence::SpanCache::default()),
             phrase_model: None,
             recent_commits: Vec::new(),
+            recent_picks: choice::RecentPicks::default(),
             logger: input_log::MutedLogger::new(Box::new(NoInputLogger)),
             private: false,
             log_sequence: 0,
@@ -625,6 +660,8 @@ impl Engine {
             page_turns: 0,
             composition_started: None,
             backspace_emptied: false,
+            picked_char: false,
+            picked_syllable: None,
             typing: statistics::Typing::default(),
             application: None,
             committed_since_break: false,
@@ -650,6 +687,7 @@ impl Engine {
             shuangpin_full_pinyin: false,
             zhuyin: false,
             nine_key: false,
+            keypad: Keypad::Nine,
             nine_key_unpinned: None,
             code: None,
             phonetic: true,
@@ -674,124 +712,6 @@ impl Engine {
             traditional: Traditional::default(),
         }
     }
-}
-
-/// 缓冲区是否是英文直输段：含拼音键与 `'` 以外的字符（`no-way`、`a.b`），且不是表达式 / 问字模式。
-/// 微软 / 搜狗双拼下 `;` 也是拼音键。
-fn is_raw(text: &str, modes: ModeKeys, shuangpin: Option<&Layout>, zhuyin: bool) -> bool {
-    let is_key = |c: char| {
-        if zhuyin {
-            crate::zhuyin::layout::map_key(c).is_some() || c == ' '
-        } else {
-            match shuangpin {
-                Some(scheme) => scheme.is_key(c),
-                None => c.is_ascii_lowercase(),
-            }
-        }
-    };
-    !text.is_empty()
-        && !modes.is_expression(text, zhuyin)
-        && !modes.is_question(text, zhuyin)
-        && text.chars().any(|c| !(is_key(c) || c == '\''))
-}
-
-/// 命中是否靠模糊音：某个音节不被敲的那个模式接受。
-/// 原样上屏的字母串像不像一个英文词：纯 ASCII 字母、至少两个。中文模式下还要求它**不能**切成完整的拼音
-/// （`hao` 回车多半是要拼音字母本身，`gist` / `python` / `hello` 切不干净才是英文），
-/// 且不能长过 [`MAX_ENGLISH_WORD_LETTERS`]；英文模式下敲的全是英文，两条都不用判。
-fn looks_like_english_word(raw: &str, english_mode: bool) -> bool {
-    if raw.len() < MIN_ENGLISH_WORD_LETTERS || !raw.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return false;
-    }
-    english_mode
-        || (raw.len() <= MAX_ENGLISH_WORD_LETTERS
-            && !parser::is_fully_segmentable(&raw.to_ascii_lowercase()))
-}
-
-/// 模式的记忆化键：完整音节原样，前缀音节后加 `*`。
-fn pattern_key(pattern: &[qingjian_dictionary::SyllablePattern<'_>]) -> String {
-    let mut key = String::with_capacity(pattern.len() * 7);
-    for p in pattern {
-        key.push_str(p.text);
-        if !p.complete {
-            key.push('*');
-        }
-        key.push(' ');
-    }
-    key
-}
-
-/// 末尾 `count` 个字符。
-fn take_last_chars(text: &str, count: usize) -> String {
-    let total = text.chars().count();
-    text.chars().skip(total.saturating_sub(count)).collect()
-}
-
-/// 开头 `count` 个字符。
-fn take_first_chars(text: &str, count: usize) -> String {
-    text.chars().take(count).collect()
-}
-
-/// 光标后剩余拼音的显示形式：能切就按音节用 `'` 连上，切不动就原样。
-fn marked_rest(rest: &str) -> String {
-    if rest.is_empty() {
-        return String::new();
-    }
-    match segment_longest_prefix(rest) {
-        Ok((segmentations, tail)) => query::join_spelled(&segmentations, tail),
-        Err(_) => rest.to_owned(),
-    }
-}
-
-/// 整段切不动时退而求其次：找能切分的最长前缀，剩余字母作为尾部返回。
-/// `kaifv` → (`kai f…` 的切分, `v`)。连第一个字母都切不动才报错。
-fn segment_longest_prefix(text: &str) -> Result<(Vec<Segmentation>, &str), ParseError> {
-    match parser::segment(text) {
-        Ok(segmentations) => Ok((segmentations, "")),
-        Err(ParseError::NoSegmentation) => (1..text.len())
-            .rev()
-            .find_map(|end| {
-                parser::segment(&text[..end])
-                    .ok()
-                    .map(|s| (s, &text[end..]))
-            })
-            .ok_or(ParseError::NoSegmentation),
-        Err(error) => Err(error),
-    }
-}
-
-/// 候选的音节序列在 `input` 开头覆盖了多少个字节。音节之间允许有 `'`。
-///
-/// 每个音节吃掉输入里与它相同的最长前缀：全拼 `kaifa` 的 开发 吃 5 个，简拼 `kf` 的 开发 吃 2 个，
-/// 未打完的 `kaif` 也吃完。吃不到任何字母说明候选与输入的切分方式不一致，就此停止。
-/// 按输入串记选择用的键：作用域开头 `len` 个字节里的字母（去掉分隔符 `'`），
-/// 查询时按候选覆盖的字母数截取同一个串，两边才对得上。
-fn choice_key(scope: &str, len: usize) -> String {
-    scope[..len.min(scope.len())]
-        .chars()
-        .filter(|c| *c != '\'')
-        .collect()
-}
-
-/// 切分里非末尾的简拼音节数，见 `ranking::Scored::abbreviated`。
-/// 这种切分每个音节都完整：敲的拼音照原样就读得通。这时首选只按原样读，拼写纠错的读法只当备选。
-fn reads_as_typed(segmentation: &Segmentation) -> bool {
-    segmentation.incomplete_count() == 0
-}
-
-fn abbreviated_count(patterns: &[qingjian_dictionary::SyllablePattern<'_>]) -> usize {
-    patterns
-        .iter()
-        .rev()
-        .skip(1)
-        .filter(|p| !p.complete)
-        .count()
-}
-
-/// 候选读音的学习键：音节无分隔符连起来（`kai fa` → `kaifa`）。
-/// 按输入串记选择时与字面键各记一份，换个打法也认账（见 [`Learner::record_choice`]）。
-fn reading_key<'a>(syllables: impl IntoIterator<Item = &'a str>) -> String {
-    syllables.into_iter().collect()
 }
 
 #[cfg(test)]

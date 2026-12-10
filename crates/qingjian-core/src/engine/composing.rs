@@ -5,8 +5,9 @@ use super::commit::LastCommit;
 use super::input_log::{INPUT_LOG_VERSION, InputLogEntry, InputLogger, InputSource};
 use super::learning::Learner;
 use super::mode_keys::QUESTION_PREFIX;
-use super::{Engine, RECENT_COMMITS, is_raw, looks_like_english_word, segment_longest_prefix};
+use super::{Engine, RECENT_COMMITS};
 use crate::composition::Composition;
+use crate::engine::keys::{is_raw, looks_like_english_word, segment_longest_prefix};
 use crate::shortcut;
 use std::time::Instant;
 
@@ -213,7 +214,9 @@ impl Engine {
         // 中文模式下 Shift+字母（配置 `shift_letter = "compose"` 时才收）：按小写进缓冲区参与匹配
         // （`Cpan` 与 `cpan` 一样出 C盘），原样上屏（回车 / 无候选）时再还原大写。
         // 缺省关：壳把大写字母直接交给应用，根本进不到这里；英文模式与英文直输段（`no-Way`）始终保留原样。
+        // 十四键的码是大写字母，原样进缓冲区
         if self.shift_letter_compose
+            && !self.nine_key
             && c.is_ascii_uppercase()
             && !self.english_mode
             && !self.raw_mode()
@@ -255,7 +258,10 @@ impl Engine {
 
     /// 退格真正删东西的那部分，与长按保护无关。
     fn backspace_inner(&mut self) -> bool {
-        if let Some(code) = self.aux_code.take() {
+        // 码段只在光标停在拼音段末尾时才轮得到删：光标挪到中间以后，退格该删光标前那个字母
+        // （码段原样留着，候选按改过的拼音重算），一直删到光标前没有字母才回头删码段。
+        let at_end = self.composition.cursor() >= self.composition.text().len();
+        if at_end && let Some(code) = self.aux_code.take() {
             if code.len() > 1 {
                 self.aux_code = Some(code[..code.len() - 1].to_owned());
             } else if code.len() == 1 && self.aux_keep_empty {
@@ -263,7 +269,10 @@ impl Engine {
             }
             return true;
         }
-        if self.undo_selection() {
+        // 选过词的时候（`你hao` 在界面上是「已选的词 + 剩下的拼音」）按光标位置分派：
+        // 两头（贴着已选词、或停在剩余拼音末尾）撤选词 —— `你hao|` → `nihao|`、`你|hao` → `ni|hao`；
+        // 中间删光标前那个字母、选过的词留着 —— `你h|ao` → `你|ao`。
+        if self.cursor_at_pinyin_edge() && self.undo_selection() {
             return true;
         }
         self.note_edit();
@@ -282,6 +291,11 @@ impl Engine {
             self.chain.note_edit();
         }
         removed
+    }
+
+    /// 光标是不是贴在拼音段两头（开头或末尾）。退格在这两处撤选词、中间才删字母。
+    fn cursor_at_pinyin_edge(&self) -> bool {
+        self.composition.cursor() == 0 || self.composition.cursor() >= self.composition.text().len()
     }
 
     pub fn clear(&mut self) {
@@ -352,6 +366,114 @@ impl Engine {
             self.raw_mode() || self.expression_mode() || self.question_mode() || self.zhuyin;
         let len = unit_len_after(after, self.shuangpin.is_some(), plain);
         len > 0 && (0..len).all(|_| self.composition.move_right())
+    }
+
+    /// 光标跳到首字母为 `letter` 的音节前（`Ctrl + 字母` / macOS `⌃ + 字母`）。
+    ///
+    /// 有多个同首字母音节时按光标位置往后循环（到末尾折回第一个）；
+    /// 当前拼音里没有该字母开头的音节，或不在拼音组句（英文、直输段、表达式、问字、注音、纯形码、九宫格）时返回 `false`，
+    /// 光标不动、壳把组合键交还应用。
+    pub fn move_cursor_to_syllable(&mut self, letter: char) -> bool {
+        if !letter.is_ascii_alphabetic()
+            || self.composition.is_empty()
+            || self.english_mode
+            || self.raw_mode()
+            || self.expression_mode()
+            || self.question_mode()
+            || self.zhuyin
+            || !self.phonetic
+            || self.nine_key
+        {
+            return false;
+        }
+        let target = letter.to_ascii_lowercase();
+        let matches = self.syllable_positions_for(target);
+        if matches.is_empty() {
+            return false;
+        }
+        let cursor = self.composition.cursor();
+        let next = matches
+            .iter()
+            .copied()
+            .find(|&pos| pos > cursor)
+            .unwrap_or(matches[0]);
+        self.composition.move_to(next);
+        true
+    }
+
+    /// 缓冲区里所有以 `target`（小写 ASCII 字母）开头的音节起始字节位置，按出现先后排。
+    fn syllable_positions_for(&self, target: char) -> Vec<usize> {
+        let text = self.composition.text();
+        if let Some(layout) = &self.shuangpin {
+            let decoded = layout.decode_fuzzy(text, &self.fuzzy);
+            let mut offset = 0;
+            let mut by_pinyin = Vec::new();
+            let mut by_key = Vec::new();
+            for unit in decoded.units() {
+                if unit.is_separator() {
+                    offset += unit.keys.len();
+                    continue;
+                }
+                if unit.pinyin.starts_with(target) {
+                    by_pinyin.push(offset);
+                }
+                if unit.keys.starts_with(target) {
+                    by_key.push(offset);
+                }
+                offset += unit.keys.len();
+            }
+            // 解不动的尾巴按首字母兜底（如末尾敲错的音节）
+            let tail_start = offset + text[offset..].bytes().take_while(|&b| b == b'\'').count();
+            if tail_start < text.len() && text[tail_start..].starts_with(target) {
+                by_pinyin.push(tail_start);
+                by_key.push(tail_start);
+            }
+            let (primary, fallback) = if self.shuangpin_raw_preedit {
+                (by_key, by_pinyin)
+            } else {
+                (by_pinyin, by_key)
+            };
+            return if primary.is_empty() {
+                fallback
+            } else {
+                primary
+            };
+        }
+        let mut positions = Vec::new();
+        match segment_longest_prefix(text) {
+            Ok((segmentations, _)) => {
+                let mut pos = 0;
+                if let Some(best) = segmentations.first() {
+                    for syllable in &best.syllables {
+                        while text.as_bytes().get(pos) == Some(&b'\'') {
+                            pos += 1;
+                        }
+                        if text[pos..].starts_with(&syllable.text) {
+                            if syllable.text.starts_with(target) {
+                                positions.push(pos);
+                            }
+                            pos += syllable.text.len();
+                        }
+                    }
+                }
+                while text.as_bytes().get(pos) == Some(&b'\'') {
+                    pos += 1;
+                }
+                if pos < text.len() && text[pos..].starts_with(target) {
+                    positions.push(pos);
+                }
+            }
+            Err(_) => {
+                let mut pos = 0;
+                for part in text.split('\'') {
+                    if !part.is_empty() && part.starts_with(target) {
+                        positions.push(pos);
+                    }
+                    pos += part.len() + 1;
+                }
+            }
+        }
+        positions
     }
 
     /// 删掉光标前的全部拼音（壳里 ⌘⌫），光标后的留着。光标在开头时返回 `false`。
@@ -478,7 +600,11 @@ impl Engine {
             // 缓存里还是「要纠」，清掉让下次重算
             *self.correction_cache.borrow_mut() = None;
         }
-        let raw = self.raw_preedit().text;
+        let raw = if self.nine_key && !self.english_mode {
+            self.nine_key_raw()
+        } else {
+            self.raw_preedit().text
+        };
         let held = self.take_held();
         if raw.is_empty() {
             // 壳在回车 / 失焦时不管有没有在组句都会来一趟：空的不记日志、不计统计

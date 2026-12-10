@@ -27,6 +27,8 @@ impl Host {
         self.engine
             .set_spelling_correction(config.general.spelling_correction);
         self.engine
+            .set_zero_initial_abbreviation(config.general.zero_initial_abbreviation);
+        self.engine
             .set_emoji_limit(usize::from(config.general.emoji.get()));
         self.engine
             .set_kaomoji_limit(usize::from(config.general.kaomoji.get()));
@@ -50,7 +52,13 @@ impl Host {
             .set_aux_keep_empty(config.general.aux_code_keep_empty);
         self.engine.set_aux_enabled(config.aux_code.enabled);
         self.engine.set_aux_show(config.general.aux_code_show);
+        self.engine
+            .set_aux_weighting(config.general.aux_code_weighting);
         self.engine.set_show_tones(config.general.show_tones);
+        self.engine
+            .set_u_mode_stroke_hint(config.general.u_mode_stroke_hint);
+        self.engine
+            .set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
         self.aux_code_show = config.general.aux_code_show;
         if force || self.applied_aux_code.as_ref() != Some(&config.aux_code) {
             self.reload_aux_codes();
@@ -72,11 +80,13 @@ impl Host {
         self.translation_keys = config.shortcut.translation_keys();
         self.translate_keys = config.shortcut.translate_selection;
         // 中英切换键：macOS 只认单击 Shift（勾上后 Caps Lock 退化成只管大小写），其余勾选项不用但要说一声。
-        // 关掉英文模式时 Shift 与 Caps Lock 两条路都不切
-        self.mode_switch
-            .set_enabled(config.general.english_mode && config.shortcut.switch_mode.shift);
-        self.mode_switch
-            .set_english_off(!config.general.english_mode);
+        // 关掉英文模式时 Shift 与 Caps Lock 两条路都不切；默认英文与按应用记忆只在勾了单击 Shift 时生效
+        self.mode_switch.apply_policy(
+            config.general.english_mode && config.shortcut.switch_mode.shift,
+            !config.general.english_mode,
+            config.general.default_english,
+            config.general.remember_mode_per_app,
+        );
         self.mode_switch.set_third_enabled(
             config.general.double_shift_input == qingjian_platform::ThirdInputMethod::Vietnamese,
         );
@@ -88,6 +98,8 @@ impl Host {
         self.punctuation_keys = config.shortcut.toggle_punctuation;
         self.predict_keys = config.shortcut.predict;
         self.translate_panel_keys = config.shortcut.translate_panel;
+        self.next_word_keys = next_word_key(&config.shortcut);
+        self.syllable_jump = config.shortcut.syllable_jump;
         self.page_size = config.general.page_size();
         self.cloud_slots = config.predict.slots;
         self.page_keys = config.general.page_keys();
@@ -97,7 +109,12 @@ impl Host {
         self.punct_commits = config.general.punct_commits;
         self.preedit_mode = config.general.preedit;
         self.translation_pos = config.general.translation_pos;
+        // 音标既要壳知道（画的时候用淡色），也要引擎知道（候选的 reading 才有内容）；
+        // 只设壳这边的话，开关打开后候选上什么都不会出现
+        self.engine
+            .set_show_english_pronunciation(config.general.show_english_pronunciation);
         self.show_english_pronunciation = config.general.show_english_pronunciation;
+        self.candidate_diff_highlight = config.general.candidate_diff_highlight;
         self.english_candidates = config.general.english_candidates;
         self.apps = config.apps.clone();
         self.window.set_appearance(config.general.appearance());
@@ -157,21 +174,19 @@ impl Host {
         if force || config.dictionaries != self.applied_dictionaries {
             self.reload_dictionaries();
         }
-        // 只有开关与选的模型变了才换；档位、前文记多久当场改
-        let wanted = (config.model.enabled, config.model.name);
-        let applied = self
+        // 只有开关、选的模型或知意的版本变了才换；档位、前文记多久当场改
+        let same = self
             .applied_model
             .as_ref()
-            .map(|model| (model.enabled, model.name));
-        if applied != Some(wanted) {
+            .is_some_and(|model| model.loads_same_model(&config.model));
+        if !same {
             self.unload_local_model();
             if config.model.enabled {
-                self.load_local_model(config.model.name);
+                self.load_local_model(&config.model);
             }
         }
-        self.engine
-            .set_choice_tier(config.model.zhiyi_tier.choice_tier());
         self.applied_model = Some(config.model.clone());
+        self.refresh_choice_tier();
         let cloud_active = self.engine.prediction_enabled();
         self.indicator.set_enabled(config.general.menubar_indicator);
         self.indicator.set_cloud(cloud_active);
@@ -363,6 +378,22 @@ impl Host {
     }
 }
 
+/// 按词跳的有效组合键：与已占用的其他组合键或「译词修饰键 + 数字」冲突时禁用，让给原功能。
+fn next_word_key(shortcut: &qingjian_platform::ShortcutConfig) -> Option<KeyCombo> {
+    let combo = shortcut.next_word?;
+    let others = [
+        Some(shortcut.translate_selection),
+        Some(shortcut.translate_panel),
+        Some(shortcut.predict),
+        Some(shortcut.clipboard),
+        shortcut.toggle_punctuation,
+    ];
+    let (first, second) = shortcut.translation_keys();
+    let translation =
+        combo.key.is_ascii_digit() && (combo.modifiers == first || combo.modifiers == second);
+    (!translation && !others.contains(&Some(combo))).then_some(combo)
+}
+
 /// 用户 `custom/code_dicts/` 的快照，只 stat。
 fn code_word_files() -> Vec<(std::path::PathBuf, Option<std::time::SystemTime>, u64)> {
     paths::custom_dir()
@@ -371,4 +402,29 @@ fn code_word_files() -> Vec<(std::path::PathBuf, Option<std::time::SystemTime>, 
             qingjian_platform::code_schemes::words_snapshot(&dir)
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_word_key;
+    use qingjian_platform::{KeyCombo, ShortcutConfig};
+
+    #[test]
+    fn next_word_key_yields_to_existing_shortcuts_and_translation_digits() {
+        let mut shortcut = ShortcutConfig::default();
+        assert_eq!(next_word_key(&shortcut), Some(KeyCombo::NEXT_WORD_DEFAULT));
+
+        shortcut.next_word = Some(shortcut.predict);
+        assert_eq!(next_word_key(&shortcut), None);
+
+        let (first, _) = shortcut.translation_keys();
+        shortcut.next_word = Some(KeyCombo {
+            modifiers: first,
+            key: '1',
+        });
+        assert_eq!(next_word_key(&shortcut), None);
+
+        shortcut.next_word = None;
+        assert_eq!(next_word_key(&shortcut), None);
+    }
 }
