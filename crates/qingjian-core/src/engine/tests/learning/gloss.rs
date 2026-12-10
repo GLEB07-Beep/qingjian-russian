@@ -267,6 +267,7 @@ fn no_translator_also_silences_english_to_chinese_glosses() {
     check(&mut engine, true);
 }
 
+#[test]
 fn annotate_populates_level_badge_from_vocabulary_tracker() {
     struct RussianTranslator;
     impl Translator for RussianTranslator {
