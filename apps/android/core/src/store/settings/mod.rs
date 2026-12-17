@@ -73,8 +73,8 @@ mod tests {
         assert_eq!(choices.fuzzy[0].key, "z_zh");
         assert_eq!(choices.fuzzy[0].label, "z = zh");
         let languages: Vec<&str> = choices.learning_languages.iter().map(|c| c.key).collect();
-        assert_eq!(languages, ["en", "ja", "es", "vi", "de", "off"]);
-        assert_eq!(choices.learning_languages[5].label, "不显示");
+        assert_eq!(languages, ["ru", "en", "ja", "es", "vi", "de", "off"]);
+        assert_eq!(choices.learning_languages[6].label, "不显示");
         let variants: Vec<(&str, &str)> = choices
             .traditional_variants
             .iter()
@@ -89,7 +89,7 @@ mod tests {
             ]
         );
         assert_eq!(choices.default_traditional_variant, "taiwan");
-        assert_eq!(choices.default_learning_language, "en");
+        assert_eq!(choices.default_learning_language, "ru");
         assert_eq!(choices.default_domains, ["idioms"]);
         assert_eq!(choices.clipboard_limits, [100, 500, 1000, 5000]);
         assert!(

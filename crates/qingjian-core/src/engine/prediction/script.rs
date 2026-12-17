@@ -34,7 +34,7 @@ fn is_cyrillic(c: char) -> bool {
     matches!(c as u32, 0x0400..=0x04FF | 0x0500..=0x052F)
 }
 
-fn is_han(c: char) -> bool {
+pub(super) fn is_han(c: char) -> bool {
     matches!(c as u32,
         0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x323AF | 0x3005 | 0x3007)
 }

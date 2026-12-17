@@ -39,7 +39,7 @@ pub struct InputOptions {
     /// 中文候选总排在英文词前面。
     pub chinese_first: bool,
 
-    /// 学习语言（`en` / `ja` / `es` / `vi` / `de`，`off` 不显示译文）。
+    /// 学习语言（`ru` / `en` / `ja` / `es` / `vi` / `de`，`off` 不显示译文）。
     #[serde(default = "default_learning_language")]
     pub learning_language: String,
 
@@ -105,8 +105,8 @@ pub const DEFAULT_ENGLISH_MAX_IN_CHINESE: usize = ENGLISH_CANDIDATES_MAX;
 pub const DEFAULT_ENGLISH_MIN_POSITION: usize = 1;
 pub const MAX_ENGLISH_MIN_POSITION: usize = 9;
 
-/// 没选过时的学习语言，同 PC。
-pub const DEFAULT_LEARNING_LANGUAGE: &str = "en";
+/// 没选过时的学习语言，同 PC（俄语专版缺省俄语）。
+pub const DEFAULT_LEARNING_LANGUAGE: &str = "ru";
 
 /// 没选过时的繁体字形，同 PC 设置程序「输出字形」开着时的第一档。
 pub const DEFAULT_TRADITIONAL_VARIANT: TraditionalVariant = TraditionalVariant::Taiwan;
@@ -237,12 +237,13 @@ mod tests {
         let rules = options.fuzzy_rules();
         assert!(rules.z_zh && rules.an_ang);
         assert!(!rules.n_l);
-        assert_eq!(options.learning_language(), Some(Language::English));
+        assert_eq!(options.learning_language(), Some(Language::Russian));
     }
 
     #[test]
     fn learning_language_off_and_fallback() {
         assert_eq!(learning_language("off"), None);
+        assert_eq!(learning_language("ru"), Some(Language::Russian));
         assert_eq!(learning_language("ja"), Some(Language::Japanese));
         assert_eq!(learning_language("fr"), Some(Language::English));
         assert_eq!(learning_language("zh"), Some(Language::English));

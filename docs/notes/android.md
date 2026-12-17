@@ -12,6 +12,11 @@
 - 九宫格拼音行的下划线：`Frame.preedit_pinned` 是拼音行里定下的音节（字符起止，前面留着的词 + `Engine::nine_key_pinned`），`strip::preedit` 把它切成 `PreeditStyle::Pinned` 一段。
 - 删除键上划清空（`flick_clear`，缺省开）：删除键按下照旧先删一个字并起连删，同时 `onBackspaceDown` 记下按下那一刻光标前的文字（最多 `MAX_CLEAR` = 5000）；往上划够上滑距离就停掉连删，抬手 `Composer.clearBefore`；连删已经起来（`REPEAT_DELAY_MS` 之后）这一笔就作废，不当清空。
   按下时在组句只清拼音；否则 `deleteSurroundingText` 删光标前的文字，`Native.cleared` 让会话在补全里放「撤销」（光标前还是空的就一直留着），撤销放回按下那一刻的文字，所以按下时删的那个字（按键事件可能还没到应用）也回来。
+- 删除键左拖删词 / 右滑放回 / 下滑删整行：按住删除键（缺省那一下照旧先删一个字）横向滑开一格且比竖向多就进拖删（`flick_delete_word`，缺省关），之后每滑过 `DELETE_STEP_DP` = 14dp 删一格，
+  步数只由「离按下点的总位移」算（`DragSteps`、`DragLedger`），与 MOVE 采样密度无关；还按着时往回滑就一格一格**放回**，滑回起点附近（总位移不到一格）也把最后一步放回去。
+  一格删多少看两个「逐字」开关：中文的「中文逐字」开着（缺省关）在组句里退一个音节（`Native.deleteSyllable`，边界由 Core 的 `Engine::delete_syllable_backward` 定），关着和按一下删除键一样退一个字母；英文数字的「英文逐字」开着退一个字母、关着按整词。
+  每格删掉的文字记在 `Composer.dragDeleted` 里（按下那一下先删的末尾字符接在后面删的那段之后，见 `deletedStep`），放回时从栈顶一格一格补回来，不整段重设缓冲区。往下划删掉光标前的整行（`flick_delete_line`，缺省关），边界在 `text::line_tail_length`。
+  松手时（`endDeleteDrag`）把这一笔从已上屏文字里净删掉的那段交给 `Native.cleared` 记「撤销」；普通单点、长按连删不记，保持原来的退格体验。
 - 上滑（`flick_symbols`，缺省开，#882）：只看方向不看列。手指离开按下那一点 10dp 起就得一直在往上的扇形里（横向不超过往上的 1.2 倍，约偏离竖直 50°，含历史点），
   往上过 18dp 抬手出 `Key.flick`（长按不滑直接抬手那一项：字母键是角标，九宫格是数字），出的总是按下的键；中途偏出扇形（横走、往下、拐弯）这一笔就作废，交给滑行或点按。
   两者同时成立时上滑优先（一路往斜上走的滑行词很少）。手指一进扇形就撤掉等着的长按：慢慢往斜上划时长按先到点弹气泡、手指再一歪就选上了气泡左边的大写，这是 #882 说的「误触大写」。
@@ -35,7 +40,7 @@
 
 ## 候选条
 
-- 由 Rust 渲染器（`qingjian-render` 的 `Layout::Strip`）按设置里的主题画成位图贴上（见下文「外观」），与桌面候选窗同一套主题；emoji 渲染器画不出（系统 emoji 是 COLRv1），壳在词的位置上补画；位图里 emoji 候选只用全角空格占位，渲染器也画得出彩色 emoji 时才不会叠成两份（#902，报在 Android 17 上）。
+- 由 Rust 渲染器（`qingjian-render` 的 `Layout::Strip`）按设置里的主题画成位图贴上（见下文「外观」），与桌面候选窗同一套主题；`bamboo-slip` 通过 `skrifa` 原生栅格化 Android 13+ 的 COLRv1 彩色 emoji 并加载 `NotoColorEmojiFlags.ttf`（国旗），不再需要壳在词的位置上用 Canvas 补画。
   真机结果见 [design/rendering.md](../design/rendering.md)「Android 候选条」。
 - 长按候选弹气泡：左右排开译词，滑到哪条抬手上屏，对应桌面端修饰键 + 数字。删得掉的候选（Core `CandidateKind::forgettable`）末尾多一项「删除」（`Session::forget`，对应桌面端 ⇧ + 数字），结果用 toast 提示；
   没有译文时气泡里只有「删除」，不预选，得往上滑进气泡才算，免得长按松手误删。
@@ -98,6 +103,16 @@ PC 上只对实体键盘有意义的项（Shift + 字母、切换键、翻页键
   删除按列表下标；剪贴板一有新条目（系统复制、同步收完）面板整个重建，滑到一半被重建的那根手指收不到抬起，不会误删。
 - 编辑剪贴板或常用语的浮动编辑框（`PhraseEditor`）自己当输入连接，光标就是 `Editable` 的 selection：点或拖动按排版换算到字的位置，按住空格左右滑发来的方向键在正文里逐字挪，组句中挪光标先 `onCursorMovedAway` 落下拼音，跟外面的输入框一致。
 - 常用语（`PhraseBook`，`phrases.json`）按分组列，卡片带输入码；带输入码的挂成 Core 自定义短语，打码直接出。输入码最多 32 个字母，跟 Core 自定义短语的上限一致。
+
+复制验证码提示默认关闭。`ClipboardWatcher` 在历史和提示开关都关闭时取消监听，`capture` 直接返回，不读取系统剪贴板；任一开关开启时重新注册监听。提示关闭时不调用识别，历史沿用原有规则。开启提示后，通过 JNI 调用 `qingjian_core::otp::detect`，返回数字和 `contextual` 标记；带「验证码」等明确上下文的内容跳过历史，裸 4–8 位数字和分组 TOTP 仍按历史设置记录。系统标记敏感的内容始终不记历史，提示只显示遮盖文字。普通文本框、数字框可用，密码、私密输入、邮箱与 URL 排除。
+
+`verification/Inbox` 只保存当前复制的验证码，最多 2 分钟；重复读取不延长有效期，用过的复制时间戳在剩余有效期内去重。界面重建、空内联响应不丢弃未用的码，复制其他内容或关闭提示会清除。`Sources` 管理复制验证码开关；临时提示本身不写日志、磁盘或剪贴板。
+
+## 内联自动填充
+
+`method.xml` 声明 `supportsInlineSuggestions` 后，Android 11 通过 `InputMethodService.onCreateInlineSuggestionsRequest` 把候选数量、尺寸和样式规格交给自动填充服务。`InlineSuggestionsHost` 把受系统保护的 `InlineContentView` 放进工具栏中间的横向滚动区域，只替换中间工具，保留两端入口。胶囊高 40dp，宽度随内容且最多 240dp，窄屏再受中间区域限制；保留 inflate 回调给出的真实尺寸，不拉伸远端视图。背景与文字复用 `Palette`。验证码胶囊共用这段区域。
+
+组句、临时提示和高度手柄优先显示；没有建议时恢复工具。异步加载用代际检查丢弃旧回调，占位容器保持服务返回的顺序。远端 Surface 不受父视图的 Canvas 裁剪影响，布局和滚动时必须同步 `InlineContentView.clipBounds`，完全离开可视区域时设为不可见，避免空裁剪使文字越过中间区域盖住两端入口。换输入框、重建和分离视图时清空宿主，青简不读取系统建议中的密码或账号。
 
 ## 翻译选中的文字
 

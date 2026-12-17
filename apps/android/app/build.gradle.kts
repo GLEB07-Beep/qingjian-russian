@@ -7,6 +7,11 @@ plugins {
 val repoRoot = rootDir.resolve("../..").canonicalFile
 val nativeLibs = layout.buildDirectory.dir("native/jniLibs")
 val bundledAssets = layout.buildDirectory.dir("bundled/assets")
+val androidAbis = providers.gradleProperty("androidAbis").orElse("arm64-v8a").get()
+    .split(",").map(String::trim).filter(String::isNotEmpty)
+require(androidAbis.isNotEmpty() && androidAbis.all { it in setOf("arm64-v8a", "x86_64") }) {
+    "androidAbis must contain arm64-v8a or x86_64"
+}
 
 // 版本号取 core/Cargo.toml；versionCode = 主*10000 + 次*100 + 修订，-dev 与正式版同号
 val appVersion = rootDir.resolve("core/Cargo.toml").readLines()
@@ -14,6 +19,23 @@ val appVersion = rootDir.resolve("core/Cargo.toml").readLines()
     .substringAfter('"').substringBefore('"')
 val appVersionCode = appVersion.substringBefore('-').split('.').map(String::toInt)
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
+// 开发版的版本名接 git 短哈希（0.4.2-dev-1a2b3c4，工作区有改动加 +），与桌面安装包、「关于」页一致，
+// 看得出装的是哪个提交；拿不到 git 时只写版本号，正式版不接
+fun git(vararg args: String): String = providers.exec {
+    commandLine("git", "-C", repoRoot.path, *args)
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim()
+val appVersionName = if (appVersion.endsWith("-dev")) {
+    val rev = git("rev-parse", "--short", "HEAD")
+    when {
+        rev.isEmpty() -> appVersion
+        git("status", "--porcelain").isNotEmpty() -> "$appVersion-$rev+"
+        else -> "$appVersion-$rev"
+    }
+} else {
+    appVersion
+}
 
 // 发版 CI 从 Secrets 注入，见 docs/notes/release.md
 val releaseKeystore = System.getenv("QINGJIAN_ANDROID_KEYSTORE")?.takeIf { it.isNotEmpty() }
@@ -28,8 +50,8 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode
-        versionName = appVersion
-        ndk { abiFilters += "arm64-v8a" }
+        versionName = appVersionName
+        ndk { abiFilters += androidAbis }
     }
 
     if (releaseKeystore != null) {
@@ -45,6 +67,11 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    testOptions {
+        // 拖删步数这类纯函数用 JVM 单测覆盖，不调 Android API；让 android.jar 的桩返回默认值即可
+        unitTests.isReturnDefaultValues = true
     }
 
     buildTypes {
@@ -82,13 +109,13 @@ kotlin {
 // Rust 侧：cargo ndk 编出 libqingjian_android.so，放进 jniLibs 源目录。要先 `cargo install cargo-ndk`。
 val cargoNdk by tasks.registering(Exec::class) {
     group = "qingjian"
-    description = "cargo ndk 编译 qingjian-android（arm64-v8a，release）"
+    description = "cargo ndk 编译 qingjian-android（${androidAbis.joinToString()}，release）"
     workingDir = repoRoot
     val ndkDir = android.sdkDirectory.resolve("ndk/${android.ndkVersion}")
     environment("ANDROID_NDK_HOME", ndkDir.absolutePath)
     commandLine(
         "cargo", "ndk",
-        "-t", "arm64-v8a",
+        *androidAbis.flatMap { listOf("-t", it) }.toTypedArray(),
         "--platform", "26",
         "-o", nativeLibs.get().asFile.absolutePath,
         "build", "-p", "qingjian-android", "--release", "--locked",
@@ -97,17 +124,37 @@ val cargoNdk by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
+// 俄语专版：词库仓库的 dicts.lock 没有 ru 释义表，随包表在本仓库内维护（assets/glossary/glossary-ru.tsv），
+// 与 macOS bundle.sh 同一做法，现打成 data/generated/glossary-ru.qj 再随包。
+val ruGlossarySrc = repoRoot.resolve("assets/glossary/glossary-ru.tsv")
+val ruGlossaryOut = repoRoot.resolve("data/generated/glossary-ru.qj")
+val packRuGlossary by tasks.registering(Exec::class) {
+    group = "qingjian"
+    description = "把 assets/glossary/glossary-ru.tsv 现打成 data/generated/glossary-ru.qj"
+    workingDir = repoRoot
+    inputs.file(ruGlossarySrc)
+    outputs.file(ruGlossaryOut)
+    onlyIf { !ruGlossaryOut.isFile || ruGlossaryOut.lastModified() < ruGlossarySrc.lastModified() }
+    commandLine(
+        "cargo", "run", "--release", "--locked", "-q", "-p", "qingjian-dict-convert", "--",
+        "pack", "glossary", "--language", "ru", "--input", ruGlossarySrc.absolutePath,
+        "--name", "青简释义表（ru）", "--license", "MIT",
+        "--attribution", "青简俄语专版（Qingjian-RU，GLEB07-Beep）",
+    )
+}
+
 // 随包数据：data/generated/ 的产品数据优先，没有就退回 assets/sample/ 样例（与 mac 的 bundle.sh 同一规矩）。
 val stageData by tasks.registering(Sync::class) {
     group = "qingjian"
     description = "把随包数据放进 assets/data/"
+    dependsOn(packRuGlossary)
     val generated = repoRoot.resolve("data/generated")
     val hasGenerated = generated.resolve("dict.qj").isFile
     into(bundledAssets.map { it.dir("data") })
     if (hasGenerated) {
         // 随包词库按 tools/release/dicts.lock 从词库仓库取，语言模型（含章·章句轻量版 zhangju-lite.qjm）按 models.lock 取（data-fetch.sh 解到 data/generated/）；安卓没有越南语输入，不带越南语两本。
-        // 其他释义表与领域词库在设置里下载
-        from(generated) { include("dict.qj", "zhangju-lite.qjm", "glossary-en.qj", "glossary-zh.qj", "english.qj", "dicts/idioms.qj", "dicts/general.qj") }
+        // 其他释义表与领域词库在设置里下载；俄语释义表不在 dicts.lock 里，由 packRuGlossary 现打后随包。
+        from(generated) { include("dict.qj", "zhangju-lite.qjm", "glossary-en.qj", "glossary-zh.qj", "glossary-ru.qj", "english.qj", "dicts/idioms.qj", "dicts/general.qj") }
         // 五笔码表（形码方案用，与 PC 随包的同一本），放在数据目录顶层
         from(generated.resolve("schemes")) { include("wubi86.qj") }
     } else {
@@ -120,4 +167,9 @@ val stageData by tasks.registering(Sync::class) {
 
 tasks.named("preBuild") {
     dependsOn(cargoNdk, stageData)
+}
+
+dependencies {
+    implementation("androidx.autofill:autofill:1.3.0")
+    testImplementation("junit:junit:4.13.2")
 }

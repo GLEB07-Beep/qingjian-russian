@@ -18,9 +18,10 @@ import app.qingjian.inputmethod.panel.base.PanelIcons
 import app.qingjian.inputmethod.panel.editor.FloatingEditor
 import app.qingjian.inputmethod.theme.Palette
 
-/** 快捷翻译支持的 6 种语言，与 Core 的 `Language` 一致。 */
+/** 快捷翻译支持的 7 种语言，与 Core 的 `Language` 一致。 */
 enum class TranslateLanguage(val code: String, val short: String, val label: String) {
     CHINESE("zh", "中", "中文"),
+    RUSSIAN("ru", "俄", "俄语"),
     ENGLISH("en", "英", "英语"),
     JAPANESE("ja", "日", "日语"),
     SPANISH("es", "西", "西语"),
