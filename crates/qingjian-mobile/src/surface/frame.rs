@@ -6,9 +6,11 @@ use qingjian_core::SwipePoint;
 
 use crate::gesture::{ActiveChoicePopup, FlickDir, ShiftState};
 use crate::layout::{CandidateSlot, KeyboardLayout, KeyboardMode, SideSlot};
+use crate::overlays::OverlayState;
 use crate::panel::{ActivePanel, ClipboardData, QuickToggles, ToolbarTool};
 use crate::session::{DisplayCandidate, InputLanguage};
 use crate::theme::MobilePalette;
+use crate::top_bar::TopBar;
 
 pub struct SurfaceFrame<'a> {
     /// 当前像素布局。
@@ -16,6 +18,9 @@ pub struct SurfaceFrame<'a> {
 
     /// 当前主题配色。
     pub palette: &'a MobilePalette,
+
+    /// 是否在组句（决定候选条右端是展开还是关闭）。
+    pub composing: bool,
 
     /// 组句拼音串（为空时不显示拼音行，仅展示工具/空闲提示）。
     pub preedit: &'a str,
@@ -121,4 +126,10 @@ pub struct SurfaceFrame<'a> {
 
     /// 剪贴板像代码的文字是否按语法上色。
     pub code_highlight: bool,
+
+    /// 顶部自绘浮条（常用语/剪贴板编辑条或快捷翻译条）。
+    pub top_bar: &'a TopBar,
+
+    /// 共享自绘浮层（全屏图片预览、顶部轻提示条、验证码胶囊与同步霓虹灯）。
+    pub overlays: &'a OverlayState,
 }

@@ -1,5 +1,6 @@
 //! Engine 的测试：共用的样例词库、辅助函数与 mock 在这里，用例按主题分文件。
 
+mod abbreviation;
 mod auto_phrase;
 mod auto_word;
 mod aux_code;
@@ -13,6 +14,8 @@ mod code;
 mod contacts;
 mod context_order;
 mod correction;
+mod cross_boundary_transpose;
+mod cursor;
 mod custom;
 mod direct_aux;
 mod email;
@@ -36,15 +39,19 @@ mod polyphone;
 mod privacy;
 mod raw;
 mod reading;
+mod reign;
 mod retraction;
+mod shortcuts;
 mod shuangpin;
 mod single_chars;
 mod spacing;
 mod spelling;
+mod split_reading;
 mod traditional;
 mod umlaut;
 mod vocabulary;
 mod voice;
+mod zero_initial;
 mod zhuyin;
 
 use std::collections::HashMap;
@@ -419,6 +426,7 @@ impl Learner for WordLearner {
         Forgotten {
             user_word: self.words.len() < before,
             learning: true,
+            cloud_blocked: false,
         }
     }
 

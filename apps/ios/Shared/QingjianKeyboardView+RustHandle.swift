@@ -99,11 +99,13 @@ extension QingjianKeyboardView {
             SharedStore.flickDeleteByCharChinese ? 1 : 0,
             SharedStore.flickDeleteByCharEnglish ? 1 : 0
         )
+        qj_mobile_set_flick_down_edit(handle, SharedStore.flickDownEdit ? 1 : 0)
         qj_mobile_set_layout_prefs(
             handle,
-            SharedStore.leftThumb ? 1 : 0,
+            SharedStore.thumbSideCode,
             SharedStore.longPressUpper ? 1 : 0
         )
+        qj_mobile_set_show_period_key(handle, SharedStore.showPeriodKey ? 1 : 0)
         if let csv = SharedStore.toolbarCsv {
             csv.withCString { cStr in
                 qj_mobile_set_toolbar_csv(handle, cStr)
@@ -111,6 +113,7 @@ extension QingjianKeyboardView {
         } else {
             qj_mobile_set_toolbar_csv(handle, nil)
         }
+        syncSymbolPrefs(handle: handle)
         qj_mobile_set_quick_toggles(
             handle,
             SharedStore.haptic ? 1 : 0,
@@ -137,7 +140,7 @@ extension QingjianKeyboardView {
     }
 
     func setSurrounding(before: String, after: String) {
-        guard let h = handle, inlineEditor == nil, translateBar == nil else { return }
+        guard let h = handle, qj_mobile_has_top_bar(h) == 0 else { return }
         before.withCString { bStr in
             after.withCString { aStr in
                 qj_mobile_set_surrounding(h, bStr, aStr)
@@ -214,6 +217,25 @@ extension QingjianKeyboardView {
         DiagnosticsLog.info("contacts synced count=\(loaded) details=\(details ? 1 : 0)")
     }
 
+    private func syncSymbolPrefs(handle: OpaquePointer) {
+        let pin: UInt8 = SharedStore.pinCommonSymbols ? 1 : 0
+        let nk = SharedStore.nineKeyPunctJson
+        let common = SharedStore.commonSymbolsJson
+        let call: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { nkPtr, commonPtr in
+            qj_mobile_set_symbol_prefs(handle, nkPtr, commonPtr, pin)
+        }
+        switch (nk, common) {
+        case let (a?, b?):
+            a.withCString { ap in b.withCString { bp in call(ap, bp) } }
+        case let (a?, nil):
+            a.withCString { ap in call(ap, nil) }
+        case let (nil, b?):
+            b.withCString { bp in call(nil, bp) }
+        case (nil, nil):
+            call(nil, nil)
+        }
+    }
+
     private func restoreUserModeAndLanguage(handle: OpaquePointer) {
         let modeRaw = SharedStore.modeRaw(for: SharedStore.keyboardLayout)
         _ = qj_mobile_set_mode(handle, modeRaw)
@@ -275,24 +297,6 @@ extension QingjianKeyboardView {
     func syncMarkedText(handle: OpaquePointer, committed: Bool) {
         let currentPreedit = readPreedit(handle: handle)
         if currentPreedit == lastMarkedPreedit && !committed {
-            return
-        }
-        if let editor = inlineEditor {
-            if !currentPreedit.isEmpty {
-                hideBanner()
-                editor.setMarkedText(currentPreedit)
-            } else {
-                editor.clearMarkedText()
-            }
-            lastMarkedPreedit = currentPreedit
-            return
-        }
-        if let bar = translateBar {
-            if !currentPreedit.isEmpty {
-                hideBanner()
-            }
-            bar.setMarkedPreedit(currentPreedit)
-            lastMarkedPreedit = currentPreedit
             return
         }
         if !currentPreedit.isEmpty {

@@ -1,6 +1,6 @@
 use qingjian_dictionary::{CodeTable, Dictionary, WordList};
 
-use super::{Forgotten, Learner};
+use super::{Forgotten, Learner, SkippedDelta};
 use crate::candidate::Candidate;
 use crate::sentence::{Context, UserNgram};
 
@@ -118,6 +118,34 @@ impl Learner for MutedLearner {
         }
     }
 
+    fn learn_auto_word(&mut self, text: &str, syllables: &[String]) {
+        if !self.muted() {
+            self.inner.learn_auto_word(text, syllables);
+        }
+    }
+
+    fn is_auto_user_word(&self, text: &str) -> bool {
+        self.inner.is_auto_user_word(text)
+    }
+
+    fn has_user_word(&self, text: &str) -> bool {
+        self.inner.has_user_word(text)
+    }
+
+    fn penalize_skipped(&mut self, input: &str, text: &str) -> SkippedDelta {
+        if !self.muted() {
+            self.inner.penalize_skipped(input, text)
+        } else {
+            SkippedDelta::default()
+        }
+    }
+
+    fn restore_skipped(&mut self, input: &str, text: &str, delta: SkippedDelta) {
+        if !self.muted() {
+            self.inner.restore_skipped(input, text, delta);
+        }
+    }
+
     fn user_words(&self) -> Option<&Dictionary> {
         self.inner.user_words()
     }
@@ -199,8 +227,24 @@ impl Learner for MutedLearner {
         self.inner.demotion(input, text)
     }
 
+    fn block_cloud(&mut self, text: &str) -> bool {
+        self.inner.block_cloud(text)
+    }
+
+    fn is_cloud_blocked(&self, text: &str) -> bool {
+        self.inner.is_cloud_blocked(text)
+    }
+
+    fn has_learning(&self, text: &str) -> bool {
+        self.inner.has_learning(text)
+    }
+
     fn flush(&mut self) {
         self.inner.flush();
+    }
+
+    fn refresh(&mut self) -> bool {
+        self.inner.refresh()
     }
 }
 

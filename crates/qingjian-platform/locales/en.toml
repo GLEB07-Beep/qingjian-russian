@@ -27,6 +27,9 @@ second_char = "Commit second character only"
 last_char = "Commit last character only"
 picked_char = "Committed only “{char}” from “{text}”"
 cant_pick_char = "Can't pick a single character out of “{text}”"
+promoted = "“{text}” promoted"
+moved_down = "“{text}” moved down"
+regenerating = "The model is regenerating the translation…"
 
 [appearance]
 system = "Follow system"
@@ -96,6 +99,12 @@ at_most = "Up to {n}"
 [commit_key]
 space = "Space"
 enter = "Return"
+
+[data_file]
+unreadable = "Can't read {path}, so nothing was saved: {error}"
+
+[gloss_file]
+empty = "No “word<Tab>gloss” lines were found"
 
 [phrase_file]
 empty = "The file has no custom phrases"

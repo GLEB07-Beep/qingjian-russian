@@ -16,7 +16,9 @@ pub(in crate::surface) fn draw_strip(
     let layout = frame.layout;
     let palette = frame.palette;
     let scale = layout.scale;
+    let strip_top = layout.strip_top_px();
     let strip_h = layout.strip_height_px;
+    let strip_bottom = layout.strip_bottom_px();
     let w = layout.width_px as f32;
 
     if frame.resizing {
@@ -46,7 +48,7 @@ pub(in crate::surface) fn draw_strip(
 
     // 组句态：候选条表面底色 + 底部 0.7dp 细线
     let div_h = (0.7 * scale).max(1.0);
-    canvas.fill_rect(0.0, 0.0, w, strip_h, palette.strip_bg);
+    canvas.fill_rect(0.0, strip_top, w, strip_h, palette.strip_bg);
 
     let ts = frame.text_scale.clamp(0.75, 1.5);
     let (expand_x, _, _, _) = expand_button_rect(layout);
@@ -59,8 +61,8 @@ pub(in crate::surface) fn draw_strip(
             palette.text_gamma,
         );
         let origin_x = 12.0 * scale;
-        let origin_y = 4.0 * scale;
-        canvas.push_clip(0.0, 0.0, expand_x, strip_h * 0.42, 0.0);
+        let origin_y = strip_top + 4.0 * scale;
+        canvas.push_clip(0.0, strip_top, expand_x, strip_h * 0.42, 0.0);
         painter.draw(canvas, frame.preedit, &preedit_style, origin_x, origin_y);
         let full_sz = painter.measure(frame.preedit, &preedit_style);
         let chars: Vec<char> = frame.preedit.chars().collect();
@@ -103,9 +105,9 @@ pub(in crate::surface) fn draw_strip(
             palette.brand,
         );
         canvas.pop_clip();
-        strip_h * 0.34
+        strip_top + strip_h * 0.34
     } else {
-        0.0
+        strip_top
     };
 
     let word_style_normal = text_style(
@@ -135,7 +137,7 @@ pub(in crate::surface) fn draw_strip(
     // 通讯录人头标 11pt，与安卓候选条同值
     let contact_mark_px = 11.0 * scale;
 
-    canvas.push_clip(0.0, 0.0, expand_x, strip_h, 0.0);
+    canvas.push_clip(0.0, strip_top, expand_x, strip_h, 0.0);
     for slot in frame.candidates {
         if slot.x + slot.width < 0.0 || slot.x > expand_x {
             continue;
@@ -151,19 +153,42 @@ pub(in crate::surface) fn draw_strip(
                 palette.pressed,
             );
         }
-        let word_style = if slot.index == 0 {
+        let word_style_pressed = highlighted.then(|| {
+            text_style(
+                18.0 * ts,
+                scale,
+                if slot.index == 0 {
+                    FontWeight(500)
+                } else {
+                    FontWeight::REGULAR
+                },
+                palette.on_pressed,
+                palette.text_gamma,
+            )
+        });
+        let word_style = if let Some(pressed_style) = word_style_pressed.as_ref() {
+            pressed_style
+        } else if slot.index == 0 {
             &word_style_lead
         } else if slot.cloud {
             &word_style_cloud
         } else {
             &word_style_normal
         };
+        // 高亮底上的译词、云朵、人头统一用 `on_pressed_gloss`
+        let minor = |normal: Color| {
+            if highlighted {
+                palette.on_pressed_gloss
+            } else {
+                normal
+            }
+        };
         let word_size = painter.measure(&slot.word, word_style);
         let icon_w = if slot.cloud { cloud_total_w } else { 0.0 };
         let group_x = slot.x + (slot.width - (word_size.width + icon_w)) * 0.5;
         let word_x = group_x + icon_w;
         let diff_spans: Vec<(std::ops::Range<usize>, Color)> =
-            if slot.index > 0 && !slot.diff.is_empty() {
+            if !highlighted && slot.index > 0 && !slot.diff.is_empty() {
                 build_diff_spans(slot.word.len(), &slot.diff, word_style.color, palette.brand)
             } else {
                 Vec::new()
@@ -177,7 +202,7 @@ pub(in crate::surface) fn draw_strip(
                     group_x + cloud_icon_px * 0.5,
                     word_y + word_size.height * 0.5,
                     cloud_icon_px,
-                    palette.cloud,
+                    minor(palette.cloud),
                 );
             }
             if diff_spans.is_empty() {
@@ -210,7 +235,7 @@ pub(in crate::surface) fn draw_strip(
                     group_x + cloud_icon_px * 0.5,
                     top + word_size.height * 0.5,
                     cloud_icon_px,
-                    palette.cloud,
+                    minor(palette.cloud),
                 );
             }
             if diff_spans.is_empty() {
@@ -228,11 +253,11 @@ pub(in crate::surface) fn draw_strip(
             let mut gx = slot.x + (slot.width - slot.gloss_width_px) * 0.5;
             let gy = top + word_size.height - 1.0 * scale;
             for (seg_text, tone) in &slot.gloss_segments {
-                let color = match tone {
+                let color = minor(match tone {
                     GlossTone::Pos | GlossTone::Gloss => palette.gloss,
                     GlossTone::Fresh => palette.fresh,
                     GlossTone::Faint => palette.faint,
-                };
+                });
                 let seg_style = text_style(
                     10.5 * ts,
                     scale,
@@ -255,15 +280,22 @@ pub(in crate::surface) fn draw_strip(
                 cx,
                 cy,
                 contact_mark_px,
-                palette.gloss,
+                minor(palette.gloss),
             );
         }
     }
     canvas.pop_clip();
     if !frame.candidates.is_empty() {
-        draw_expand_button(canvas, painter, layout, palette, candidates_top);
+        draw_expand_button(
+            canvas,
+            painter,
+            layout,
+            palette,
+            candidates_top,
+            frame.composing,
+        );
     }
-    canvas.fill_rect(0.0, strip_h - div_h, w, div_h, palette.faint);
+    canvas.fill_rect(0.0, strip_bottom - div_h, w, div_h, palette.faint);
 }
 
 /// 把差异字节范围铺成首尾相接盖满整段的彩色片段（对齐 `qingjian-render` 差字高亮）。

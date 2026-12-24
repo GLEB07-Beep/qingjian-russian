@@ -1,6 +1,6 @@
 //! Tab 与分页的三端约定；直接注入整句补全状态，不接云服务。
 use crate::dispatch::{Router, RouterConfig};
-use qingjian_core::{CustomPhrase, Engine};
+use qingjian_core::{CustomPhrase, Engine, ModeKeys};
 use qingjian_dictionary::{Dictionary, WordList};
 use qingjian_platform::AppsConfig;
 use qingjian_platform::protocol::{
@@ -319,6 +319,47 @@ fn digit_then_composition_resets_decimal_point_state() {
     let result = key(&mut router, 0xBE, Some('.'), normal);
     assert_eq!(result.1.as_deref(), Some("你。"));
 }
+/// 数字后的 `.` 只在光标前确实是数字时保持半角：隔了空格、回车或挪了光标就是句号，退格后看剩下的。
+#[test]
+fn period_after_digit_needs_the_digit_right_before_the_caret() {
+    let normal = KeyModifiers::default();
+    let digit = |router: &mut Router, c: char| key(router, c as u32, Some(c), normal);
+    let period = |router: &mut Router| key(router, 0xBE, Some('.'), normal);
+    let mut router = router(5);
+    digit(&mut router, '3');
+    assert_eq!(period(&mut router).0, KeyOutcome::Passthrough);
+    for (code, character) in [
+        (0x20, Some(' ')),
+        (0x0D, None),
+        (0x09, None),
+        (0x25, None),
+        (0x24, None),
+    ] {
+        digit(&mut router, '3');
+        assert_eq!(
+            key(&mut router, code, character, normal).0,
+            KeyOutcome::Passthrough
+        );
+        assert_eq!(period(&mut router).1.as_deref(), Some("。"), "{code:#x}");
+    }
+    digit(&mut router, '3');
+    digit(&mut router, '5');
+    key(&mut router, 0x08, None, normal);
+    assert_eq!(period(&mut router).0, KeyOutcome::Passthrough);
+}
+/// 关了 `[general] half_width_period_after_digit`（#1022）：主键盘的点在数字后也出句号，小键盘的点仍是半角。
+#[test]
+fn period_after_digit_is_full_width_when_switched_off() {
+    let normal = KeyModifiers::default();
+    let mut router = router(5);
+    router.engine.set_half_width_period_after_digit(false);
+    key(&mut router, 0x33, Some('3'), normal);
+    let result = key(&mut router, 0xBE, Some('.'), normal);
+    assert_eq!(result.1.as_deref(), Some("。"));
+    key(&mut router, 0x33, Some('3'), normal);
+    let result = key(&mut router, 0x6E, Some('.'), normal);
+    assert_eq!(result.0, KeyOutcome::Passthrough);
+}
 /// `[general] punct_commits` 关着（缺省）：组句中的标点进英文直输段，不上屏候选；打开后上屏候选再补标点。
 #[test]
 fn punct_commits_off_keeps_punctuation_in_raw_segment() {
@@ -389,6 +430,33 @@ fn chinese_minus_equals_fall_back_to_characters_at_page_edges() {
         (KeyOutcome::Consumed, None, 0)
     );
     assert_eq!(r.engine.composition().text(), "qq");
+}
+
+/// 英文模式下问字、表达式的模式键是普通字母：`un` 是英文词的开头，不拆字；`?` 问字与中文模式的 `u` 不受影响（#1353）。
+#[test]
+fn mode_keys_are_plain_letters_in_english_mode() {
+    let mut router = router(5);
+    let normal = KeyModifiers::default();
+    let english = KeyModifiers {
+        english_mode: true,
+        ..normal
+    };
+    for word in ["under", "version", "input"] {
+        compose(&mut router, word, english);
+        assert!(router.engine.english_mode(), "{word}");
+        assert!(!router.engine.question_mode() && !router.engine.expression_mode());
+        assert_eq!(key(&mut router, 13, None, english).1.as_deref(), Some(word));
+    }
+
+    router.engine.set_mode_keys(ModeKeys {
+        question_mark: true,
+        ..ModeKeys::default()
+    });
+    compose(&mut router, "?un", english);
+    assert!(router.engine.question_mode());
+    key(&mut router, 27, None, english);
+    compose(&mut router, "un", normal);
+    assert!(router.engine.question_mode());
 }
 
 mod grid;

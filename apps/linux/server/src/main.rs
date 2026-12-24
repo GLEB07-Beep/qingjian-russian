@@ -6,7 +6,7 @@ mod paths;
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     use qingjian_core::Language;
     use qingjian_linux_server::{
-        AssemblySpec, LanguageModelFiles, Router, RouterConfig, assembly, find_model,
+        AssemblySpec, LanguageModelFiles, ModelDirs, Router, RouterConfig, assembly,
     };
     use qingjian_platform::pronunciations::ENGLISH_PRONUNCIATIONS_FILE;
     use qingjian_platform::{Config, UserDirs};
@@ -56,6 +56,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .collect(),
         language_model: LanguageModelFiles::find(&root.join("data/generated")),
         bundled_dicts_dir: Some(root.join("data/generated/dicts")),
+        bundled_reigns: paths::generated(&root, "reigns.tsv"),
         dictionaries: config.dictionaries.clone(),
         user: Some(user.clone()),
         input_log: config.general.input_log,
@@ -71,7 +72,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     engine.set_fuzzy(config.fuzzy.clone());
     engine.set_shuangpin_raw_preedit(config.general.shuangpin_raw_preedit);
+    engine.set_shuangpin_raw_window(config.general.shuangpin_raw_window);
     engine.set_shuangpin_full_pinyin(config.general.shuangpin_full_pinyin);
+    engine.set_shuangpin_abbreviation(config.general.shuangpin_abbreviation);
     engine.set_hold_selections(config.general.hold_selections);
     engine.set_context_memory(config.model.context_memory_seconds);
     engine.set_shift_letter_compose(config.general.shift_letter.compose());
@@ -87,15 +90,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     engine.set_english_in_chinese(config.general.english_in_chinese);
     engine.set_english_max_in_chinese(config.general.english_max_in_chinese());
     engine.set_english_min_position(config.general.english_min_position());
+    engine.set_calendar_shortcuts(config.general.calendar_shortcuts);
+    engine.set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
     engine.set_mode_keys(config.shortcut.mode);
     engine
         .set_custom_phrases(config.custom_phrases.clone())
         .map_err(std::io::Error::other)?;
+    engine.set_chinese_glossary(qingjian_platform::load_chinese_glossary(&config_path));
     let usage_path = user.records().join(qingjian_predict::API_USAGE_FILE);
     assembly::attach_cloud(&mut engine, &config.predict, Some(usage_path));
     engine.log_session(env!("CARGO_PKG_VERSION"), "linux");
     let mut router = Router::new(engine, RouterConfig::from(&config));
-    router.configure_local_model(find_model(Some(&user.models()), &root), &config.model);
+    router.configure_local_model(
+        ModelDirs {
+            downloaded: Some(user.models()),
+            bundled_root: root.clone(),
+        },
+        &config.model,
+    );
     router.watch_config(&config, config_path, root, user);
     extern "C" fn stop(_: libc::c_int) {
         qingjian_linux_server::ipc::request_shutdown();

@@ -27,17 +27,29 @@ extension HomeViewController {
         let savedLayout = SharedStore.keyboardLayout
         let savedLang = SharedStore.language
         let savedTrad = SharedStore.traditional
+        let savedHapticLevel = SharedStore.hapticLevel
+        let savedShowPeriodKey = SharedStore.showPeriodKey
+        let savedNineKeyPunct = SharedStore.nineKeyPunctJson
+        let savedCommonSymbols = SharedStore.commonSymbolsJson
+        let savedPinCommonSymbols = SharedStore.pinCommonSymbols
         let userDir = SharedStore.userDataDirectory()
         let clipFile = userDir?.appendingPathComponent("clipboard.jsonl")
         let phraseFile = userDir?.appendingPathComponent("phrases.tsv")
+        let demotedFile = userDir?.appendingPathComponent("user-demoted.tsv")
         let clipBackup = clipFile.flatMap { try? Data(contentsOf: $0) }
         let phraseBackup = phraseFile.flatMap { try? Data(contentsOf: $0) }
+        let demotedBackup = demotedFile.flatMap { try? Data(contentsOf: $0) }
 
         defer {
             SharedStore.heightPercent = savedHeight
             SharedStore.keyboardLayout = savedLayout
             SharedStore.language = savedLang
             SharedStore.traditional = savedTrad
+            SharedStore.hapticLevel = savedHapticLevel
+            SharedStore.showPeriodKey = savedShowPeriodKey
+            SharedStore.nineKeyPunctJson = savedNineKeyPunct
+            SharedStore.commonSymbolsJson = savedCommonSymbols
+            SharedStore.pinCommonSymbols = savedPinCommonSymbols
             if let clipFile {
                 if let clipBackup {
                     try? clipBackup.write(to: clipFile, options: .atomic)
@@ -52,6 +64,13 @@ extension HomeViewController {
                     try? FileManager.default.removeItem(at: phraseFile)
                 }
             }
+            if let demotedFile {
+                if let demotedBackup {
+                    try? demotedBackup.write(to: demotedFile, options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(at: demotedFile)
+                }
+            }
             embeddedKeyboard.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: savedTrad)
         }
 
@@ -60,6 +79,7 @@ extension HomeViewController {
         SharedStore.language = "CHINESE"
         SharedStore.traditional = false
         SharedStore.heightPercent = 100
+        SharedStore.hapticLevel = 2
         syncPreferencesToEmbedded()
 
         let kb = embeddedKeyboard
@@ -416,35 +436,35 @@ extension HomeViewController {
             String(format: "thumbs=%d preview=%d->%d fp=%.2f->thumb:%.2f->prev:%.2fMB", thumbCount, previewOpened ? 1 : 0, previewClosed ? 0 : 1, fpBeforeClip, fpThumb, fpPreview)
         )
 
-        // 内联剪贴板编辑浮条
+        // Rust 自绘剪贴板编辑浮条
         kb.debugOpenClipEditor(index: 1, text: "旧剪贴板内容")
-        let clipEditorOpened = kb.debugHasInlineEditor && abs(extraTopHeightPt - 48.0) < 1.0
+        let clipEditorOpened = kb.debugHasInlineEditor && abs(extraTopHeightPt - 148.0) < 1.0
         _ = tapKey("a")
-        kb.debugSaveInlineEditor()
+        _ = tapKey("完成")
         let clipEditorClosed = !kb.debugHasInlineEditor && extraTopHeightPt == 0.0
+        kb.debugClosePanel()
         check(
             "4D_inline_clip_editor",
             clipEditorOpened && clipEditorClosed,
             "opened=\(clipEditorOpened) closed=\(clipEditorClosed)"
         )
 
-        // 内联常用语编辑浮条（含正文组句 -> 切输入码重置组句 + 字母过滤 + 保存）
+        // Rust 自绘常用语编辑浮条（含正文组句不泄露到宿主 -> 切输入码直通 -> 保存）
         kb.debugOpenPhraseEditor(indexPlusOne: 0, group: "默认")
-        let phraseEditorOpened = kb.debugHasInlineEditor && abs(extraTopHeightPt - 84.0) < 1.0
+        let phraseEditorOpened = kb.debugHasInlineEditor && abs(extraTopHeightPt - 190.0) < 1.0
         _ = tapKey("n")
         _ = tapKey("i")
-        let preBeforeSwitch = kb.debugLastMarkedPreedit
-        kb.debugSelectEditorField(.code)
-        let preClearedOnSwitch = kb.debugLastMarkedPreedit.isEmpty
+        let hostIsolated = kb.debugLastMarkedPreedit.isEmpty
+        _ = tapKey("输入码")
         _ = tapKey("a")
         _ = tapKey("b")
-        kb.debugSaveInlineEditor()
+        _ = tapKey("完成")
         let phraseEditorClosed = !kb.debugHasInlineEditor && extraTopHeightPt == 0.0
         kb.debugClosePanel()
         check(
             "4D_inline_phrase_editor",
-            phraseEditorOpened && !preBeforeSwitch.isEmpty && preClearedOnSwitch && phraseEditorClosed,
-            "pre_before='\(preBeforeSwitch)' cleared_on_switch=\(preClearedOnSwitch) closed=\(phraseEditorClosed)"
+            phraseEditorOpened && hostIsolated && phraseEditorClosed,
+            "opened=\(phraseEditorOpened) host_isolated=\(hostIsolated) closed=\(phraseEditorClosed)"
         )
 
         // 5: 10 轮「重开 -> 打字 -> 切 Emoji 滚屏 -> 开剪贴板图片 -> 收起 suspendSession()」内存监控
@@ -476,18 +496,280 @@ extension HomeViewController {
                 fflush(stdout)
             }
         }
-        // 模拟扩展离屏收到系统内存警告，核验缓存全量释放后的回落
+        // 模拟扩展离屏收到系统内存警告，核验帧缓冲与缩略图缓存已真释放、且重启恢复不叠加内存
+        // （iOS 18+/26 xzone_malloc 会把已释放的大块暂留在可复用桶里，phys_footprint 未必立刻低于 peak，
+        // 故同时核验 Rust 帧缓冲已归零且恢复重建无净增）。
         kb.isHidden = true
         kb.handleMemoryWarning()
+        let surfaceAfterMemWarn = kb.debugSurfaceSizePx
         let fpAfterMemWarn = MemoryProbe.physFootprintMB()
         kb.isHidden = false
         kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        let surfaceAfterRecover = kb.debugSurfaceSizePx
         let fpAfterRecover = MemoryProbe.physFootprintMB()
         let drift = (cycleFps.last ?? 0) - (cycleFps.first ?? 0)
+        let buffersReleased = surfaceAfterMemWarn.0 == 0 && surfaceAfterMemWarn.1 == 0
+        let buffersRecovered = surfaceAfterRecover.0 > 0 && surfaceAfterRecover.1 > 0
+        let recoverDelta = fpAfterRecover - fpAfterMemWarn
         check(
             "5_memory_stability_10_cycles",
-            drift < 3.0 && kb.debugClipThumbCacheCount == 0 && fpAfterMemWarn < peakFp,
-            String(format: "c1=%.2fMB c10=%.2fMB drift=%+.2fMB peak=%.2fMB offscreen_memwarn=%.2fMB recover=%.2fMB", cycleFps.first ?? 0, cycleFps.last ?? 0, drift, peakFp, fpAfterMemWarn, fpAfterRecover)
+            drift < 3.0
+                && kb.debugClipThumbCacheCount == 0
+                && buffersReleased
+                && buffersRecovered
+                && fpAfterMemWarn <= peakFp + 0.5
+                && recoverDelta < 3.0,
+            String(
+                format: "c1=%.2fMB c10=%.2fMB drift=%+.2fMB peak=%.2fMB offscreen_memwarn=%.2fMB(fb=%ux%u) recover=%.2fMB(fb=%ux%u,delta=%+.2fMB)",
+                cycleFps.first ?? 0,
+                cycleFps.last ?? 0,
+                drift,
+                peakFp,
+                fpAfterMemWarn,
+                surfaceAfterMemWarn.0,
+                surfaceAfterMemWarn.1,
+                fpAfterRecover,
+                surfaceAfterRecover.0,
+                surfaceAfterRecover.1,
+                recoverDelta
+            )
+        )
+
+        // 6A: 上屏后联想出现时，首次退格直接收起联想并删掉刚上屏的字（issue #1344）
+        let savedFollowUps = SharedStore.followUps
+        SharedStore.followUps = true
+        syncPreferencesToEmbedded()
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        for ch in ["n", "i"] { _ = tapKey(ch) }
+        _ = tapKey("空格")
+        for ch in ["h", "a", "o"] { _ = tapKey(ch) }
+        _ = tapKey("空格")
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        for ch in ["n", "i"] { _ = tapKey(ch) }
+        _ = tapKey("空格")
+        let committedBeforeBs = textView.text ?? ""
+        let followUpsShown = !kb.debugNodeRects().filter { $0.role == "candidate" }.isEmpty
+        _ = tapKey("删除")
+        let textAfterOneBs = textView.text ?? ""
+        let followUpsCleared = kb.debugNodeRects().filter { $0.role == "candidate" }.isEmpty
+        SharedStore.followUps = savedFollowUps
+        check(
+            "6A_followup_backspace_1344",
+            !committedBeforeBs.isEmpty && followUpsShown && textAfterOneBs.isEmpty && followUpsCleared,
+            "before='\(committedBeforeBs)' followUps=\(followUpsShown) after='\(textAfterOneBs)' cleared=\(followUpsCleared)"
+        )
+
+        // 6B: 未学过的系统词库词长按降权 + 候选展开网格长按菜单（issue #1018）
+        let savedLearnForDemote = SharedStore.learningLanguage
+        SharedStore.learningLanguage = "off"
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        for ch in ["t", "i", "a", "n", "q", "i"] { _ = tapKey(ch) }
+        let candsBefore = kb.debugNodeRects().filter { $0.role == "candidate" }
+        var stripDemoteOk = false
+        var stripDemoteDetail = "no_candidate"
+        if let second = candsBefore.first(where: { $0.label == "天启" }) ?? candsBefore.dropFirst().first {
+            let cx = second.x + second.w * 0.5
+            let cy = second.y + second.h * 0.5
+            t += 60
+            _ = kb.debugSendTouch(pointerId: 401, phase: QjTouchPhase(QJ_TOUCH_DOWN), xPx: cx, yPx: cy, timeMs: t)
+            t += 450
+            let hold = kb.debugTick(nowMs: t)
+            let popupY = 62.0 * scale + 25.0 * scale
+            t += 40
+            _ = kb.debugSendTouch(pointerId: 401, phase: QjTouchPhase(QJ_TOUCH_MOVE), xPx: cx, yPx: popupY, timeMs: t)
+            t += 40
+            _ = kb.debugSendTouch(pointerId: 401, phase: QjTouchPhase(QJ_TOUCH_UP), xPx: cx, yPx: popupY, timeMs: t)
+            let notice = kb.debugBannerText ?? ""
+            let demotedContent = demotedFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+            stripDemoteOk = (hold.haptic & UInt8(QJ_HAPTIC_HOLD)) != 0
+                && notice.contains(second.label)
+                && demotedContent.contains(second.label)
+            stripDemoteDetail = "word='\(second.label)' notice='\(notice.trimmingCharacters(in: .whitespaces))' persisted=\(demotedContent.contains(second.label))"
+        }
+        // 打开候选展开网格并长按第一格验证展开页长按气泡
+        var gridLongPressOk = false
+        var gridDetail = "no_expand"
+        if let expand = kb.debugNodeRects().first(where: { $0.label.contains("展开") }) {
+            let ex = expand.x + expand.w * 0.5
+            let ey = expand.y + expand.h * 0.5
+            t += 60
+            _ = kb.debugSendTouch(pointerId: 402, phase: QjTouchPhase(QJ_TOUCH_DOWN), xPx: ex, yPx: ey, timeMs: t)
+            t += 30
+            _ = kb.debugSendTouch(pointerId: 402, phase: QjTouchPhase(QJ_TOUCH_UP), xPx: ex, yPx: ey, timeMs: t)
+            if let gridCand = kb.debugNodeRects().first(where: { $0.role == "candidate" }) {
+                let gx = gridCand.x + gridCand.w * 0.5
+                let gy = gridCand.y + gridCand.h * 0.5
+                t += 60
+                _ = kb.debugSendTouch(pointerId: 403, phase: QjTouchPhase(QJ_TOUCH_DOWN), xPx: gx, yPx: gy, timeMs: t)
+                t += 450
+                let hold = kb.debugTick(nowMs: t)
+                gridLongPressOk = (hold.haptic & UInt8(QJ_HAPTIC_HOLD)) != 0 && hold.needs_render != 0
+                gridDetail = "gridWord='\(gridCand.label)' hold_haptic=\(hold.haptic) needs_render=\(hold.needs_render)"
+                t += 30
+                _ = kb.debugSendTouch(pointerId: 403, phase: QjTouchPhase(QJ_TOUCH_CANCEL), xPx: gx, yPx: gy, timeMs: t)
+            }
+            kb.debugClosePanel()
+        }
+        SharedStore.learningLanguage = savedLearnForDemote
+        kb.suspendSession()
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        check("6B_demote_and_grid_longpress_1018", stripDemoteOk && gridLongPressOk, "\(stripDemoteDetail) | \(gridDetail)")
+
+        // 7A: iOS 随包数据补齐验证（wubi86.qj / dicts/idioms.qj / levels-en.tsv / levels-ja.tsv）与五笔真实打字
+        let dataDir = SharedStore.bundledDataDirectory()
+        let requiredFiles = ["wubi86.qj", "dicts/idioms.qj", "levels-en.tsv", "levels-ja.tsv"]
+        let missingFiles = requiredFiles.filter { rel in
+            guard let base = dataDir else { return true }
+            return !FileManager.default.fileExists(atPath: base.appendingPathComponent(rel).path)
+        }
+        SharedStore.keyboardLayout = "WUBI"
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        // 五笔 86 二级简码 gg ->「五」（若未加载 wubi86.qj 回退拼音，gg 只会出「刚刚/哥哥」，不会出「五」）
+        // 键帽无障碍标签为大写字母，显式指定 role: "key" 避免第二下误点候选条里的原样候选 "g"
+        var tappedG: [Bool] = []
+        for ch in ["G", "G"] {
+            t += 45
+            tappedG.append(kb.debugTapNode(label: ch, role: "key", timeMs: t))
+        }
+        let wubiPreedit = kb.debugLastMarkedPreedit
+        let wubiCands = kb.debugNodeRects().filter { $0.role == "candidate" }.map(\.label)
+        kb.suspendSession()
+        SharedStore.keyboardLayout = "QWERTY"
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        check(
+            "7A_ios_bundled_wubi_idioms_levels",
+            missingFiles.isEmpty && tappedG.allSatisfy { $0 } && wubiCands.contains("五"),
+            "missing=\(missingFiles) pre='\(wubiPreedit)' wubi_gg=\(wubiCands.prefix(4))"
+        )
+
+        // 7B: #1367 九宫格删空拼音后点左侧句号仍输出中文全角「。」
+        SharedStore.keyboardLayout = "NINE_KEY"
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        _ = tapKey("MNO")
+        _ = tapKey("GHI")
+        _ = tapKey("删除")
+        _ = tapKey("删除")
+        let tappedPeriod = tapKey("。") || tapKey(".")
+        let afterNineKeyPeriod = textView.text ?? ""
+        SharedStore.keyboardLayout = "QWERTY"
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        check(
+            "7B_nine_key_backspace_period_1367",
+            tappedPeriod && afterNineKeyPeriod == "。",
+            "tapped=\(tappedPeriod) text='\(afterNineKeyPeriod)'"
+        )
+
+        // 7C: 非组句态（补全 / 联想）候选条右端是「关闭候选」，组句态恢复「展开候选」
+        textView.text = "abc@"
+        textView.selectedRange = NSRange(location: (textView.text as NSString).length, length: 0)
+        kb.refreshCompletions(beforeCursor: "abc@")
+        let compNodes = kb.debugNodeRects()
+        let hasCloseInComp = compNodes.contains(where: { $0.label == "关闭候选" })
+        let noExpandInComp = !compNodes.contains(where: { $0.label == "展开候选" })
+        _ = tapKey("n")
+        _ = tapKey("i")
+        let composeNodes = kb.debugNodeRects()
+        let hasExpandInCompose = composeNodes.contains(where: { $0.label == "展开候选" })
+        kb.suspendSession()
+        check(
+            "7C_non_composing_close_strip",
+            hasCloseInComp && noExpandInComp && hasExpandInCompose,
+            "comp_close=\(hasCloseInComp) comp_no_expand=\(noExpandInComp) compose_expand=\(hasExpandInCompose)"
+        )
+
+        // 7D: #1370 空格旁句号键开关（关闭时隐藏句号键并把宽度并入空格，保留逗号）
+        SharedStore.keyboardLayout = "QWERTY"
+        SharedStore.showPeriodKey = true
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        let nodesPeriodOn = kb.debugNodeRects()
+        let spaceOnW = nodesPeriodOn.first(where: { $0.label == "空格" })?.w ?? 0
+        let hasPeriodOn = nodesPeriodOn.contains(where: { $0.role == "key" && ($0.label == "。" || $0.label == ".") })
+        SharedStore.showPeriodKey = false
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        let nodesPeriodOff = kb.debugNodeRects()
+        let spaceOffW = nodesPeriodOff.first(where: { $0.label == "空格" })?.w ?? 0
+        let hasPeriodOff = nodesPeriodOff.contains(where: { $0.role == "key" && ($0.label == "。" || $0.label == ".") })
+        let hasCommaOff = nodesPeriodOff.contains(where: { $0.role == "key" && ($0.label == "，" || $0.label == ",") })
+        SharedStore.showPeriodKey = true
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        check(
+            "7D_show_period_key_toggle_1370",
+            hasPeriodOn && !hasPeriodOff && hasCommaOff && spaceOffW > spaceOnW + 20.0 * scale,
+            String(format: "on=%d off=%d comma=%d space=%.0f->%.0f", hasPeriodOn ? 1 : 0, hasPeriodOff ? 1 : 0, hasCommaOff ? 1 : 0, spaceOnW, spaceOffW)
+        )
+
+        // 7E: #1375 / #1054 退格点按/连删与点击候选词均触发触觉反馈
+        textView.text = ""
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        for ch in ["n", "i"] { _ = tapKey(ch) }
+        var candHapticOk = false
+        if let cand = kb.debugNodeRects().first(where: { $0.role == "candidate" }) {
+            let cx = cand.x + cand.w * 0.5
+            let cy = cand.y + cand.h * 0.5
+            t += 50
+            let down = kb.debugSendTouch(pointerId: 410, phase: QjTouchPhase(QJ_TOUCH_DOWN), xPx: cx, yPx: cy, timeMs: t)
+            candHapticOk = (down.haptic & UInt8(QJ_HAPTIC_TAP)) != 0
+            t += 30
+            _ = kb.debugSendTouch(pointerId: 410, phase: QjTouchPhase(QJ_TOUCH_UP), xPx: cx, yPx: cy, timeMs: t)
+        }
+        var bsDownHaptic = false
+        var bsRepeatHaptic = false
+        if let bs = kb.debugNodeRects().first(where: { $0.label == "删除" }) {
+            let bx = bs.x + bs.w * 0.5
+            let by = bs.y + bs.h * 0.5
+            t += 50
+            let down = kb.debugSendTouch(pointerId: 411, phase: QjTouchPhase(QJ_TOUCH_DOWN), xPx: bx, yPx: by, timeMs: t)
+            bsDownHaptic = (down.haptic & UInt8(QJ_HAPTIC_TAP)) != 0
+            t += 460
+            let rep = kb.debugTick(nowMs: t)
+            bsRepeatHaptic = (rep.haptic & UInt8(QJ_HAPTIC_TAP)) != 0
+            t += 30
+            _ = kb.debugSendTouch(pointerId: 411, phase: QjTouchPhase(QJ_TOUCH_UP), xPx: bx, yPx: by, timeMs: t)
+        }
+        kb.suspendSession()
+        check(
+            "7E_backspace_and_candidate_haptic_1375_1054",
+            candHapticOk && bsDownHaptic && bsRepeatHaptic,
+            "cand=\(candHapticOk) bs_down=\(bsDownHaptic) bs_repeat=\(bsRepeatHaptic)"
+        )
+
+        // 7F: #1017 九宫格左侧自定义标点顺序生效
+        SharedStore.keyboardLayout = "NINE_KEY"
+        SharedStore.nineKeyPunctJson = SharedStore.encodeSymbolListJson(["！", "？", "~", "。"])
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        let customSideLabels = kb.debugNodeRects().filter { $0.role == "side_item" }.map(\.label)
+        SharedStore.nineKeyPunctJson = nil
+        SharedStore.keyboardLayout = savedLayout
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        check(
+            "7F_custom_nine_key_punct_1017",
+            customSideLabels == ["！", "？", "~", "。"],
+            "side=\(customSideLabels)"
+        )
+
+        // 7G: #1198 符号面板内置常用列表 FFI + 固定/自定义常用符号同步无异常
+        let defaultsCommon = SharedStore.commonSymbolsPreset.defaults
+        SharedStore.commonSymbolsJson = SharedStore.encodeSymbolListJson(["★", "→", "【】", "·"])
+        SharedStore.pinCommonSymbols = true
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        let tappedSym = tapKey("打开符号面板")
+        let symOpened = kb.debugHasOpenPanel()
+        kb.debugClosePanel()
+        SharedStore.commonSymbolsJson = nil
+        SharedStore.pinCommonSymbols = false
+        kb.configure(needsGlobeKey: true, themeId: SharedStore.themeId, traditional: false)
+        check(
+            "7G_pinned_common_symbols_1198",
+            !defaultsCommon.isEmpty && tappedSym && symOpened,
+            "defaults=\(defaultsCommon.count) opened=\(symOpened)"
         )
 
         print("PARITY_VERIFY_RESULT pass=\(passCount) fail=\(failCount)")

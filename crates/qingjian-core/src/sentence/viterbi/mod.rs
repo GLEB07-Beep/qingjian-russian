@@ -99,9 +99,10 @@ where
         .next()
 }
 
-/// 得分最高的前 `k` 条路径（按得分降序，文本相同的只留一条）：给重打分用。`keep_partial` 为真时同 [`convert_whole`]。
-/// `k` 不超过缺省束宽时每个词只留最优的一条来路（Viterbi），末尾那几条路径多半只差最后一个词；
-/// 超过时每个词留前 [`NBEST_HISTORIES`] 条来路、束宽同比放大，前面的词不同的整句才留得下来（给选词模型整句重排）；
+/// 得分最高的前 `k` 条路径（按得分降序，文本相同的只留一条）：给备选整句与神经重打分用。`keep_partial` 为真时同 [`convert_whole`]。
+/// `k == 1`（或束宽为 1）时每个词只留最优的一条来路（经典 Viterbi）；
+/// `k > 1` 且束宽大于 1 时每个词保留前 `NBEST_HISTORIES.min(k)` 条来路（无模型 3–6 音节只留 2–3 条），
+/// 否则共享同一个结尾词、前缀不同的备选整句（如 `陈/趁 + 后台`、`钢网/刚忘 + 说了`）在 DP 阶段就会被剪光；
 /// 句子够长（`MIN_SPLICED_SYLLABLES`）时还沿最优路径的每个词界拼出只在一处不同的备选（`splice`），并按改动处排开（`diverse`）：
 /// 末尾节点回溯出的那批多半只差句尾一两个字，长句中间拿不准的地方要靠拼接的才有备选。
 /// 注音的声调按 [`TONE_PENALTY`] 给格子选词打折、给路径扣分；`input.emission` 是选词模型按音节出的字分，加在词上。
@@ -140,9 +141,11 @@ where
         return Vec::new();
     }
     let limits = input.limits;
-    // 按调用方要几条判断（选词模型要 16 条），不按调过的束宽：`--tune beam` 扫小束宽时不该顺带开成多来路
-    let histories = if k > SearchLimits::DEFAULT.beam_width {
-        NBEST_HISTORIES
+    // 按调用方要几条判断：只要 1 条（单候选/纠错比分）时每个词只留最优的一条来路（经典 Viterbi）；
+    // 需要多条备选整句（`k > 1`）时每个词保留前 `NBEST_HISTORIES.min(k)` 条来路，
+    // 否则共享同一个结尾词、前缀不同的整句（如 `陈/趁 + 后台`、`钢网/刚忘 + 说了`）在 DP 阶段就会被剪光。
+    let histories = if k > 1 && limits.beam_width > 1 {
+        NBEST_HISTORIES.min(k)
     } else {
         1
     };
@@ -182,10 +185,32 @@ where
         for end in start + 1..=n.min(start + MAX_WORD_SYLLABLES) {
             let span = &positions[start..end];
             let span_tones = input.tones.get(start..end).unwrap_or(&[]);
+            let span_aux = input.aux_constraints.get(start..end).unwrap_or(&[]);
+            let has_aux = !input.aux_codes.is_empty() && span_aux.iter().any(Option::is_some);
             let limit = span_limit(span, &limits);
-            let (hits, has_longer) = cache.get_or_insert_step_toned(span, span_tones, || {
-                span_candidates_with_step(input, span, start, span_tones, limit + EMITTED_SPAN_POOL)
-            });
+            let (hits, has_longer) = if has_aux {
+                cache.get_or_insert_step(SpanCache::aux_key(span, span_aux), || {
+                    span_candidates_with_step(
+                        input,
+                        span,
+                        start,
+                        span_tones,
+                        span_aux,
+                        limit + EMITTED_SPAN_POOL,
+                    )
+                })
+            } else {
+                cache.get_or_insert_step_toned(span, span_tones, || {
+                    span_candidates_with_step(
+                        input,
+                        span,
+                        start,
+                        span_tones,
+                        &[],
+                        limit + EMITTED_SPAN_POOL,
+                    )
+                })
+            };
             if !hits.is_empty() {
                 any = true;
                 for (_, hit) in kept_hits(&hits, limit, start, input.emission) {
@@ -400,7 +425,7 @@ where
     W: Fn(&str) -> u32,
     C: Fn(usize, &str) -> f64,
 {
-    span_candidates_with_step(input, span, start, tones, limit).0
+    span_candidates_with_step(input, span, start, tones, &[], limit).0
 }
 
 /// 同 [`span_candidates`]，同时合并全部词库的 `has_longer`，供词图扩展在无更长词时提前剪枝。
@@ -409,6 +434,7 @@ fn span_candidates_with_step<W, C>(
     span: &[Vec<SyllablePattern<'_>>],
     start: usize,
     tones: &[Option<u8>],
+    aux_span: &[Option<&str>],
     limit: usize,
 ) -> (Vec<SpanWord>, bool)
 where
@@ -417,6 +443,7 @@ where
 {
     let alternatives = span.iter().any(|p| p.len() > 1);
     let has_tones = tones.iter().any(Option::is_some);
+    let filter_aux = !input.aux_codes.is_empty() && aux_span.iter().any(Option::is_some);
     // 得分先算好再排：单字母简拼的格子能命中几千条，比较器里每次查两张表会让排序占掉十几毫秒
     // 词频 0 的生僻字不进词图，用户自己选过的除外：`keneng` 按 `ken eng` 切时有了 鞥 就会读出 肯鞥，压过敲错边读出的 可能
     let mut has_longer = false;
@@ -431,6 +458,9 @@ where
         let longer = dictionary.visit_exact_alt_step(span, |m| {
             let seen = (input.weight)(m.text) + input.personal.count(m.text);
             if m.frequency == 0 && seen == 0 {
+                return;
+            }
+            if filter_aux && !lattice::matches_word_aux(input.aux_codes, m.text, aux_span) {
                 return;
             }
             let penalty = if !alternatives {

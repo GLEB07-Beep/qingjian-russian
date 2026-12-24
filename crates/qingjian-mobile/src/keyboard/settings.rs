@@ -60,7 +60,8 @@ impl MobileKeyboard {
 
     /// 当前是否处于可展示系统自动填充 / 验证码胶囊的空闲工具栏态。
     pub fn accepts_inline_suggestions(&self) -> bool {
-        !self.panel.is_open()
+        !self.top_bar.is_open()
+            && !self.panel.is_open()
             && !self.resizing
             && !self.session.is_composing()
             && self.session.candidates().is_empty()
@@ -72,10 +73,15 @@ impl MobileKeyboard {
         if self.metrics == metrics {
             return;
         }
+        let width_or_scale_changed = (self.metrics.width_pt - metrics.width_pt).abs() > 0.5
+            || (self.metrics.scale - metrics.scale).abs() > 0.01;
         self.metrics = metrics;
         self.choice_popup = None;
         self.gesture.cancel_all();
-        self.close_panel();
+        // 仅在横竖屏宽度或缩放变化时收起面板；打开/关闭顶部浮条引发的纯高度变化需保留面板（如编辑完常用语重开常用语页）
+        if width_or_scale_changed {
+            self.close_panel();
+        }
         self.rebuild_layout();
     }
 
@@ -93,6 +99,10 @@ impl MobileKeyboard {
     /// 更新回车键文案（空串表示无动作，绘制矢量回车图标；有字时如「发送」「搜索」「前往」「完成」）。
     pub fn set_return_label(&mut self, label: &str) {
         let next = label.trim();
+        self.base_return_label = next.to_owned();
+        if self.top_bar.return_label_override().is_some() {
+            return;
+        }
         if self.layout_spec.return_label == next {
             return;
         }
@@ -166,12 +176,21 @@ impl MobileKeyboard {
         self.session.set_english_candidates(enabled);
     }
 
-    /// 开关左手单手排布。
-    pub fn set_left_thumb(&mut self, left_thumb: bool) {
-        if self.layout_spec.left_thumb == left_thumb {
+    /// 切换面板常用手排布（标准 / 左手便捷 / 右手便捷）。
+    pub fn set_thumb_side(&mut self, thumb_side: crate::layout::ThumbSide) {
+        if self.layout_spec.thumb_side == thumb_side {
             return;
         }
-        self.layout_spec.left_thumb = left_thumb;
+        self.layout_spec.thumb_side = thumb_side;
+        self.rebuild_layout();
+    }
+
+    /// 开关全键盘空格右侧的句号键（关闭时其宽度并入空格，#1370）。
+    pub fn set_show_period_key(&mut self, show: bool) {
+        if self.layout_spec.show_period_key == show {
+            return;
+        }
+        self.layout_spec.show_period_key = show;
         self.rebuild_layout();
     }
 
@@ -179,6 +198,37 @@ impl MobileKeyboard {
     pub fn set_toolbar_csv(&mut self, csv: Option<&str>) {
         self.toolbar_tools = ToolbarTool::parse_csv(csv);
         self.toolbar_scroll_px = 0.0;
+    }
+
+    /// 配置九宫格左侧自定义标点（#1017）与符号面板「常用」自定义/固定顺序（#1198）。
+    pub fn set_symbol_prefs(
+        &mut self,
+        nine_key_punct: Vec<String>,
+        common_symbols: Vec<String>,
+        pin_common_symbols: bool,
+    ) {
+        let side_changed = self.layout_spec.nine_key_punct != nine_key_punct;
+        if side_changed {
+            self.layout_spec.nine_key_punct = nine_key_punct;
+            self.side_scroll_px = 0.0;
+            self.rebuild_layout();
+        }
+        let catalog_changed = self.custom_common_symbols != common_symbols
+            || self.pin_common_symbols != pin_common_symbols;
+        if catalog_changed {
+            self.custom_common_symbols = common_symbols;
+            self.pin_common_symbols = pin_common_symbols;
+            if matches!(
+                self.panel,
+                ActivePanel::Catalog {
+                    kind: crate::panel::CatalogKind::Symbols,
+                    ..
+                }
+            ) {
+                self.refresh_panel_data();
+                self.surface.invalidate();
+            }
+        }
     }
 
     /// 当前定制工具栏列表只读引用。

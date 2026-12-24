@@ -139,14 +139,8 @@ pub fn encode_command(command: ShellCommand) -> String {
         ShellCommand::VoiceFinish { act, hide } => {
             format!("V:F{}{}", u8::from(act), u8::from(hide))
         }
-        ShellCommand::EditPhrase { index, group } => match index {
-            Some(i) => format!("EP:{i}:{group}"),
-            None => format!("EP::{group}"),
-        },
-        ShellCommand::EditClip { index, text } => format!("EC:{index}:{text}"),
         ShellCommand::CommitImage(path) => format!("CI:{path}"),
         ShellCommand::SaveImage(path) => format!("SI:{path}"),
-        ShellCommand::PreviewImage(path) => format!("PI:{path}"),
         ShellCommand::CommitPair { text, back } => format!("CP:{back}:{text}"),
         ShellCommand::SkipCloser(closer) => format!("SK:{closer}"),
         ShellCommand::DeletePair { open, close } => format!("DP:{open}{close}"),
@@ -157,6 +151,16 @@ pub fn encode_command(command: ShellCommand) -> String {
         ShellCommand::DeleteWord => "DW".to_owned(),
         ShellCommand::DeleteDragStep(steps) => format!("DD:{steps}"),
         ShellCommand::EndDeleteDrag => "DE".to_owned(),
+        ShellCommand::TopBarHeightChanged(height_pt) => format!("TH:{height_pt}"),
+        ShellCommand::TranslateRequest {
+            seq,
+            text,
+            source,
+            target,
+        } => format!("TR:{seq}\t{source}\t{target}\t{text}"),
+        ShellCommand::TranslateCancel => "TC".to_owned(),
+        ShellCommand::NoticeAction(action_id) => format!("NA:{action_id}"),
+        ShellCommand::OtpConsumed(code) => format!("OC:{code}"),
     }
 }
 
@@ -232,10 +236,6 @@ mod tests {
                 hide: false,
             }),
             "V:F10"
-        );
-        assert_eq!(
-            encode_command(ShellCommand::PreviewImage("/tmp/a.png".to_owned())),
-            "PI:/tmp/a.png"
         );
         assert_eq!(
             encode_command(ShellCommand::ShowNotice("已遗忘「你好」".to_owned())),

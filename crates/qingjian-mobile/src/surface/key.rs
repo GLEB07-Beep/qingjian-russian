@@ -33,6 +33,7 @@ pub(in crate::surface) fn draw_static_base(
     layout: &KeyboardLayout,
     palette: &MobilePalette,
     shift: ShiftState,
+    shift_as_separator: bool,
     key_text_scale: f32,
 ) {
     canvas.fill_rect(
@@ -52,6 +53,7 @@ pub(in crate::surface) fn draw_static_base(
             palette,
             false,
             shift,
+            shift_as_separator,
             chinese,
             key_text_scale,
         );
@@ -65,6 +67,12 @@ pub(in crate::surface) fn draw_pressed_keys(
     dirty: DirtyRect,
 ) {
     let chinese = frame.layout.metrics.chinese_mode;
+    let shift_as_separator = !frame.preedit.is_empty()
+        && frame.language == crate::session::InputLanguage::Chinese
+        && matches!(
+            frame.layout.mode,
+            crate::layout::KeyboardMode::Qwerty | crate::layout::KeyboardMode::Shuangpin
+        );
     for &key_id in frame.pressed_keys {
         if let Some(key) = frame.layout.keys.get(key_id) {
             let key_rect = key.dirty_rect(
@@ -81,6 +89,7 @@ pub(in crate::surface) fn draw_pressed_keys(
                     frame.palette,
                     true,
                     frame.shift,
+                    shift_as_separator,
                     chinese,
                     frame.key_text_scale,
                 );
@@ -98,13 +107,16 @@ pub(in crate::surface) fn draw_key(
     palette: &MobilePalette,
     pressed: bool,
     shift: ShiftState,
+    shift_as_separator: bool,
     chinese: bool,
     key_text_scale: f32,
 ) {
     let radius = palette.key_radius_pt * scale;
     let shadow_offset = scale;
     let is_brand = matches!(key.style, KeyStyle::Brand);
-    let is_shift_key = matches!(key.action, KeyAction::Shift | KeyAction::SemicolonShift);
+    let shift_sep = shift_as_separator && matches!(key.action, KeyAction::Shift);
+    let is_shift_key =
+        !shift_sep && matches!(key.action, KeyAction::Shift | KeyAction::SemicolonShift);
     let is_shift_active = is_shift_key && shift.is_upper();
 
     // 先画 1dp 扁平底影，再画键面
@@ -140,28 +152,43 @@ pub(in crate::surface) fn draw_key(
         );
     }
 
-    // 锁定大写：右上角一个品牌色小圆点（半径 3.5dp，距边 9dp）
+    // 锁定大写：右上角一个高亮小圆点（半径 3.5dp，距边 9dp）
     if shift == ShiftState::Locked && is_shift_key {
         fill_circle(
             canvas,
             key.x + key.width - 9.0 * scale,
             key.y + 9.0 * scale,
             3.5 * scale,
-            palette.brand,
+            if is_shift_active {
+                palette.on_pressed
+            } else {
+                palette.brand
+            },
         );
     }
 
+    let on_highlight = !is_brand && (pressed || is_shift_active);
     let fg = if is_brand {
         palette.on_brand
+    } else if on_highlight {
+        palette.on_pressed
     } else {
         palette.text
+    };
+    // 角标、韵母这些小字：高亮底上统一用 `on_pressed_gloss`，平时各用各的颜色
+    let minor = |normal: Color| {
+        if on_highlight {
+            palette.on_pressed_gloss
+        } else {
+            normal
+        }
     };
     let cx = key.x + key.width * 0.5;
     let cy = key.y + key.height * 0.5;
 
     // 1) 纯矢量功能键图标（Shift / Backspace / 无自定义文案的 Enter / Globe）
     match &key.action {
-        KeyAction::Shift => {
+        KeyAction::Shift if !shift_sep => {
             draw_key_icon(
                 canvas,
                 KeyIcon::Shift {
@@ -239,7 +266,11 @@ pub(in crate::surface) fn draw_key(
         draw_centered(canvas, painter, value, actual_sp, color, x_center, y_center);
     };
 
-    let display_label = key_display_label(key, shift, chinese);
+    let display_label = if shift_sep {
+        "分词".to_owned()
+    } else {
+        key_display_label(key, shift, chinese)
+    };
     let has_sp_hints = key.top_hint.is_some() || key.bottom_hint.is_some();
 
     match &key.action {
@@ -253,7 +284,7 @@ pub(in crate::surface) fn draw_key(
                 cx,
                 key.y + key.height * 0.22,
                 13.0 * scale,
-                palette.gloss,
+                minor(palette.gloss),
             );
             draw_centered(
                 canvas,
@@ -270,7 +301,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     finals,
                     9.0,
-                    palette.gloss,
+                    minor(palette.gloss),
                     cx,
                     key.y + key.height * 0.8,
                     key.width * 0.92,
@@ -285,7 +316,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     init,
                     10.0,
-                    palette.brand,
+                    minor(palette.brand),
                     cx,
                     key.y + key.height * 0.2,
                 );
@@ -295,7 +326,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     hint,
                     10.0,
-                    palette.gloss,
+                    minor(palette.gloss),
                     cx,
                     key.y + key.height * 0.2,
                 );
@@ -315,7 +346,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     finals,
                     9.0,
-                    palette.gloss,
+                    minor(palette.gloss),
                     cx,
                     key.y + key.height * 0.8,
                     key.width * 0.92,
@@ -330,7 +361,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     hint,
                     11.0,
-                    palette.gloss,
+                    minor(palette.gloss),
                     cx,
                     key.y + key.height * 0.24,
                 );
@@ -354,7 +385,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     hint,
                     10.0,
-                    palette.gloss,
+                    minor(palette.gloss),
                     key.x + key.width * 0.78,
                     key.y + key.height * 0.24,
                 );
@@ -369,7 +400,7 @@ pub(in crate::surface) fn draw_key(
                     painter,
                     digit,
                     11.0,
-                    palette.faint,
+                    minor(palette.faint),
                     cx,
                     key.y + key.height * 0.24,
                 );
@@ -380,7 +411,7 @@ pub(in crate::surface) fn draw_key(
                 painter,
                 &display_label,
                 18.0,
-                palette.text,
+                fg,
                 cx,
                 key.y + key.height * below_hint,
             );
@@ -392,7 +423,7 @@ pub(in crate::surface) fn draw_key(
                 KeyAction::ZhuyinKey(_) | KeyAction::Text(_) | KeyAction::Punct { .. } => {
                     (20.0, fg)
                 }
-                KeyAction::Space => (13.0, palette.faint),
+                KeyAction::Space => (13.0, minor(palette.faint)),
                 _ => (15.0, fg),
             };
             draw_centered(canvas, painter, &display_label, sp, color, cx, cy);

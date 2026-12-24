@@ -3,6 +3,7 @@
 use crate::accessibility::{AccessibilityNode, AccessibilityRole};
 use crate::keyboard::MobileKeyboard;
 use crate::layout::KeyAction;
+use crate::overlays::accessibility::merge_overlay_nodes;
 use crate::panel::{
     ToolbarAction, expand_button_rect, panel_accessibility_nodes, resize_done_rect,
     toolbar_buttons_for, toolbar_middle_range,
@@ -11,8 +12,23 @@ use crate::panel::{
 impl MobileKeyboard {
     /// 导出当前画面所有可交互区域的无障碍节点（供 Android TalkBack 与 iOS VoiceOver 桥接）。
     pub fn accessibility_nodes(&mut self) -> Vec<AccessibilityNode> {
+        let nodes = self.keyboard_accessibility_nodes();
+        merge_overlay_nodes(
+            nodes,
+            &self.layout,
+            self.surface.painter_mut(),
+            &self.palette,
+            &self.overlays,
+            self.panel.is_open(),
+        )
+    }
+
+    /// 浮层以外的节点：顶部浮条、覆盖面板或键区。
+    fn keyboard_accessibility_nodes(&mut self) -> Vec<AccessibilityNode> {
+        let mut next_id = 1_u32;
+        let top_nodes = self.top_bar.accessibility_nodes(&self.layout, &mut next_id);
         if self.panel.is_open() {
-            return panel_accessibility_nodes(
+            let mut panel_nodes = panel_accessibility_nodes(
                 &self.layout,
                 &self.panel,
                 self.session.candidates(),
@@ -26,10 +42,20 @@ impl MobileKeyboard {
                 self.surface.painter_mut(),
                 &self.palette,
             );
+            if top_nodes.is_empty() {
+                return panel_nodes;
+            }
+            for node in &mut panel_nodes {
+                node.id = next_id;
+                next_id += 1;
+            }
+            let mut combined = top_nodes;
+            combined.extend(panel_nodes);
+            return combined;
         }
         self.ensure_candidate_slots();
-        let mut nodes = Vec::with_capacity(self.layout.keys.len() + 16);
-        let mut next_id = 1_u32;
+        let mut nodes = Vec::with_capacity(top_nodes.len() + self.layout.keys.len() + 16);
+        nodes.extend(top_nodes);
 
         if self.resizing {
             let done = resize_done_rect(&self.layout);
@@ -92,7 +118,11 @@ impl MobileKeyboard {
             }
             nodes.push(AccessibilityNode {
                 id: next_id,
-                label: "展开候选".to_owned(),
+                label: if self.session.is_composing() {
+                    "展开候选".to_owned()
+                } else {
+                    "关闭候选".to_owned()
+                },
                 role: AccessibilityRole::Button,
                 x: expand_x,
                 y: ey,
@@ -127,9 +157,16 @@ impl MobileKeyboard {
         }
 
         let shift_upper = self.gesture.shift().is_upper();
+        let shift_as_separator = self.session.is_composing()
+            && self.session.chinese_mode()
+            && matches!(
+                self.layout.mode,
+                crate::layout::KeyboardMode::Qwerty | crate::layout::KeyboardMode::Shuangpin
+            );
         for key in &self.layout.keys {
             let label = match &key.action {
                 KeyAction::Backspace => "删除".to_owned(),
+                KeyAction::Shift if shift_as_separator => "分词".to_owned(),
                 KeyAction::Shift => {
                     if shift_upper {
                         "大写已开启".to_owned()
@@ -151,7 +188,9 @@ impl MobileKeyboard {
                 y: key.y,
                 width: key.width,
                 height: key.height,
-                active: matches!(key.action, KeyAction::Shift) && shift_upper,
+                active: !shift_as_separator
+                    && matches!(key.action, KeyAction::Shift)
+                    && shift_upper,
             });
             next_id += 1;
         }

@@ -36,6 +36,8 @@ pub enum Feature {
     HorizontalGrid,
     /// 横排时翻页键也展开成多行。
     GridPageKeys,
+    /// 横排矩阵展开后翻页键逐行移动。
+    GridPageKeysByRow,
     /// 组句时上屏候选与上屏字母的键可以换。
     CommitKeys,
     /// macOS 回车优先上屏译词。
@@ -95,7 +97,7 @@ pub enum Feature {
 
 impl Feature {
     #[cfg(test)]
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::AuxCode,
         Self::Schemes,
         Self::AutoPhrase,
@@ -110,6 +112,7 @@ impl Feature {
         Self::MenubarIndicator,
         Self::HorizontalGrid,
         Self::GridPageKeys,
+        Self::GridPageKeysByRow,
         Self::CommitKeys,
         Self::EnterTranslation,
         Self::ExtraPageKeys,
@@ -178,6 +181,7 @@ impl Feature {
             Self::MenubarIndicator => [Yes, No, No],
             Self::HorizontalGrid => [Yes, Yes, Todo],
             Self::GridPageKeys => [Yes, Yes, Todo],
+            Self::GridPageKeysByRow => [Yes, Yes, Todo],
             // macOS 的空格走 insertText、回车走 insertNewline:，要另接
             Self::CommitKeys => [Todo, Yes, Yes],
             Self::EnterTranslation => [Yes, Todo, Todo],
@@ -194,12 +198,11 @@ impl Feature {
             // 符号面板只有 macOS 与 Windows 有
             Self::TranslatePanel => [Yes, Yes, No],
             Self::KeyHint => [Yes, Yes, Todo],
-            // Fcitx 面板与应用里的行内拼音共用一串，还没分开
+            // Server 还没给 Fcitx 面板的拼音行换成带调读音
             Self::ShowTones => [Yes, Yes, Todo],
             // Linux 用 Fcitx 自己的候选面板
             Self::CandidateDiffHighlight => [Yes, Yes, No],
-            // Windows、Linux 的服务进程还没接知意；没有 GPU 时 CPU 上打分要发烫，先只开 macOS（Metal）
-            Self::ExperimentalModels => [Yes, Yes, Todo],
+            Self::ExperimentalModels => [Yes, Yes, Yes],
             Self::ZhiyiAutoTier => [Yes, Todo, Todo],
             Self::Clipboard => [Yes, Yes, Todo],
             // 壳要注入读系统剪贴板的 `Source`，目前只有 Windows 接了
@@ -207,14 +210,13 @@ impl Feature {
             // 朗读接的是 Windows 的 SAPI
             Self::Pronounce => [Todo, Yes, Todo],
             Self::NumpadDigit => [Todo, Yes, Todo],
-            // Fcitx 面板与应用里的行内拼音共用一串，还没分开
-            Self::ShuangpinRawWindow => [Yes, Yes, Todo],
+            Self::ShuangpinRawWindow => [Yes, Yes, Yes],
             Self::SingleChars => [Todo, Yes, Todo],
             Self::NextWord => [Yes, Yes, Todo],
             Self::SyllableJump => [Yes, Yes, Todo],
-            Self::PickChar => [Todo, Yes, Todo],
+            Self::PickChar => [Todo, Yes, Yes],
             // Linux 用 Fcitx 自己的候选面板
-            Self::CandidateFontWeight => [Todo, Yes, No],
+            Self::CandidateFontWeight => [Yes, Yes, No],
             Self::VerticalReverseAbove => [Yes, Yes, No],
             Self::PairPunctuation => [Yes, Yes, Todo],
         }
@@ -238,6 +240,7 @@ impl Feature {
             Self::MenubarIndicator => "菜单栏中 / 英状态项",
             Self::HorizontalGrid => "横排时 ↑ / ↓ 展开成多行",
             Self::GridPageKeys => "横排时翻页键展开成多行",
+            Self::GridPageKeysByRow => "横排矩阵展开后翻页键逐行移动",
             Self::CommitKeys => "上屏键自定义",
             Self::EnterTranslation => "回车优先上屏译词",
             Self::ExtraPageKeys => "额外翻页键",
@@ -278,7 +281,7 @@ impl Feature {
                 (PageId::Input, "input.aux_enabled"),
                 (PageId::Input, "input.aux_mode"),
                 (PageId::Input, "shortcut.aux_code_key"),
-                (PageId::Input, "input.import_code_table"),
+                (PageId::Codes, "input.import_code_table"),
             ],
             Self::Schemes => &[(PageId::Input, "input.code")],
             Self::AutoPhrase => &[
@@ -340,6 +343,7 @@ impl Feature {
             | Self::StatusBar
             | Self::HorizontalGrid
             | Self::GridPageKeys
+            | Self::GridPageKeysByRow
             | Self::ApiUsage
             | Self::ExperimentalModels
             | Self::ZhiyiAutoTier
@@ -379,6 +383,28 @@ mod tests {
         assert_eq!(Feature::Schemes.status(Platform::Linux), Status::Supported);
         assert_eq!(Feature::AuxCode.status(Platform::Linux), Status::Planned);
         assert_eq!(Feature::KeyHint.status(Platform::Linux), Status::Planned);
+    }
+
+    #[test]
+    fn pick_char_is_supported_on_windows_and_linux() {
+        assert_eq!(Feature::PickChar.status(Platform::MacOs), Status::Planned);
+        assert_eq!(
+            Feature::PickChar.status(Platform::Windows),
+            Status::Supported
+        );
+        assert_eq!(Feature::PickChar.status(Platform::Linux), Status::Supported);
+    }
+
+    #[test]
+    fn linux_supports_experimental_models_without_auto_tier() {
+        assert_eq!(
+            Feature::ExperimentalModels.status(Platform::Linux),
+            Status::Supported
+        );
+        assert_eq!(
+            Feature::ZhiyiAutoTier.status(Platform::Linux),
+            Status::Planned
+        );
     }
 
     /// `docs/plan/todo.md` 里「设置项的平台缺口」下的条目与表里的「待实现」一一对应。

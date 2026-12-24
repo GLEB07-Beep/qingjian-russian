@@ -34,11 +34,13 @@ impl Engine {
 
     /// 中文标点开着、`c` 又没被指定保持半角时转成的全角标点。
     pub(super) fn full_width_punctuation_of(&mut self, c: char) -> Option<&'static str> {
-        if self.full_width_punctuation && !self.half_width_symbols.contains(&c) {
-            self.punctuation.convert(c)
-        } else {
-            None
+        if !self.full_width_punctuation || self.half_width_symbols.contains(&c) {
+            return None;
         }
+        if !self.half_width_period_after_digit {
+            self.punctuation.forget_digits();
+        }
+        self.punctuation.convert(c)
     }
 
     /// 壳把字符原样透传给应用后告知，用于「数字后的点保持半角」，也记入输入历史与输入日志（攒成一条 `passthrough`）。
@@ -67,6 +69,7 @@ impl Engine {
     /// 上次断开之后有过上屏才往输入日志记一条 `break`，连着失焦几次只记一次。
     pub fn break_chain(&mut self) {
         self.chain.reset();
+        self.punctuation.note_caret_moved();
         self.punctuation.pairs().clear();
         self.recent_commits.clear();
         self.flush_passthrough();
@@ -77,6 +80,12 @@ impl Engine {
                 app: self.application.clone(),
             });
         }
+    }
+
+    /// 壳告知没在组句时按了会挪光标的键（方向键、Tab 等）：之后的 `.` 不再当作跟在数字后面。
+    /// 只管标点，上屏链与成对符号不受影响。
+    pub fn note_caret_moved(&mut self) {
+        self.punctuation.note_caret_moved();
     }
 
     /// 壳告知正在输入的应用（macOS bundle identifier / Windows exe 名），写进输入日志；不知道就给 `None`。
@@ -153,6 +162,8 @@ impl Engine {
     /// 删得比记着的几次上屏加起来还多说明在改别处，全忘掉。
     pub fn note_backspace(&mut self) {
         self.chain.clear_code_words();
+        self.punctuation.note_backspace();
+        self.history.pop_char();
         let Some(commit) = self
             .recent_commits
             .iter_mut()
@@ -208,9 +219,8 @@ impl Engine {
             self.remove_panel_selection();
         }
         self.typing.key(Instant::now());
-        // 进缓冲区的字符也更新「上一个字符是不是数字」：直通了 `3` 再接着打拼音，
-        // 后面的 `.` 不该仍按小数点保持半角（组句中标点会先把候选上屏，见壳的 apply_printable）
-        self.punctuation.note_passthrough(c);
+        // 直通了 `3` 再接着打拼音，后面的 `.` 不按小数点保持半角
+        self.punctuation.note_composing();
         // 中文模式下 Shift+字母（配置 `shift_letter = "compose"` 时才收）：按小写进缓冲区参与匹配
         // （`Cpan` 与 `cpan` 一样出 C盘），原样上屏（回车 / 无候选）时再还原大写。
         // 缺省关：壳把大写字母直接交给应用，根本进不到这里；英文模式与英文直输段（`no-Way`）始终保留原样。
@@ -280,7 +290,11 @@ impl Engine {
         if self.unpin_nine_key() {
             return true;
         }
-        let before = self.nine_key.then(|| self.composition.text().to_owned());
+        let before = (self.nine_key
+            && !self.english_mode
+            && !self.question_mode()
+            && !self.expression_mode())
+        .then(|| self.composition.text().to_owned());
         let removed = self.composition.backspace();
         if removed {
             if let Some(before) = before {
@@ -580,8 +594,10 @@ impl Engine {
     }
 
     /// 是否处在表达式模式（缓冲区以表达式键、缺省 `v` 开头）。此时壳应把数字和运算符也交给 [`Self::push`]，而不是当选词键。
+    /// 英文模式下模式键是普通字母。
     pub fn expression_mode(&self) -> bool {
-        !self.has_custom_phrase()
+        !self.english_mode
+            && !self.has_custom_phrase()
             && self
                 .modes()
                 .is_expression(self.composition.text(), self.zhuyin)
@@ -624,8 +640,10 @@ impl Engine {
     }
 
     /// 是否处在问字模式（缓冲区以问字键、缺省 `u`，或 `?` 开头）：拼音问题由云端答，十六进制码点本地答。
+    /// 英文模式下模式键是普通字母（`un` 是 under 的开头）；英文模式里用 `?` 问字时，壳先 [`Self::set_english_mode`]`(false)` 再推入。
     pub fn question_mode(&self) -> bool {
-        !self.has_custom_phrase()
+        !self.english_mode
+            && !self.has_custom_phrase()
             && self
                 .modes()
                 .is_question(self.composition.text(), self.zhuyin)
@@ -639,7 +657,7 @@ impl Engine {
             return false;
         }
         let body = self.modes().question_body(text, self.zhuyin);
-        let chaizi_hit = body.bytes().all(|b| b.is_ascii_alphabetic())
+        let chaizi_hit = body.bytes().all(|b| b.is_ascii_alphabetic() || b == b'\'')
             && (crate::chaizi::has_match(body)
                 || self
                     .shuangpin_chaizi_decoded(body)
@@ -704,7 +722,7 @@ impl Engine {
         // 整段能读成「拼音头 + 英文尾」的（`woxiangxuexirust`）不学：那是我们没给对候选、用户放弃了，
         // 把整串学成英文词会反过来堵掉混输那条路
         let english_word = looks_like_english_word(&raw, self.english_mode)
-            && (self.english_mode || self.decode(&raw).is_none_or(|d| !d.is_complete()))
+            && (self.english_mode || !self.shuangpin_mixed_is_complete(&raw))
             && (self.english_mode || self.split_english_tail(&raw).is_none());
         if english_word {
             self.learner.learn_english(&raw);

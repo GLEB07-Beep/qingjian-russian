@@ -39,11 +39,15 @@ fun RustKeyboardView.resetSession() {
     sentPreedits.clear()
     composingLost = false
     activeTouchPointers = 0
+    host.onTranslateCancel()
     val h = handle
     if (h != 0L) {
         Native.mobileReset(h)
+        applyExtraTopHeight(0f)
         renderDirty()
         notifyStripStateIfChanged(h)
+    } else {
+        applyExtraTopHeight(0f)
     }
 }
 
@@ -124,13 +128,19 @@ fun RustKeyboardView.acceptsInlineSuggestions(): Boolean {
     return Native.mobileAcceptsInlineSuggestions(h)
 }
 
-/** 当前是否有覆盖面板处于打开状态（供系统返回键优先关面板）。 */
+/** 当前是否有覆盖面板或顶部浮条处于打开状态（供系统返回键优先关闭）。 */
 fun RustKeyboardView.hasOpenPanel(): Boolean {
     val h = handle
-    return !destroyed && h != 0L && Native.mobileHasOpenPanel(h)
+    return !destroyed && h != 0L && (Native.mobileHasOpenPanel(h) || Native.mobileHasTopBar(h))
 }
 
-/** 关闭当前覆盖面板回到键盘；返回是否确实关掉了面板。 */
+/** 当前是否打开了 Rust 自绘顶部浮条（常用语编辑条 / 快捷翻译条）。 */
+fun RustKeyboardView.hasTopBar(): Boolean {
+    val h = handle
+    return !destroyed && h != 0L && Native.mobileHasTopBar(h)
+}
+
+/** 关闭当前覆盖面板（若无覆盖面板但开着顶部浮条则收起顶部浮条）；返回是否确实关闭。 */
 fun RustKeyboardView.closePanel(): Boolean {
     val h = handle
     if (destroyed || h == 0L) return false
@@ -140,8 +150,64 @@ fun RustKeyboardView.closePanel(): Boolean {
         syncComposingText(Native.mobilePreedit(h).orEmpty(), committed = false)
         renderDirty()
         notifyStripStateIfChanged(h)
+        return true
     }
-    return closed
+    if (Native.mobileHasTopBar(h)) {
+        closeTopBar(confirmTranslate = true)
+        return true
+    }
+    return false
+}
+
+/** 打开 Rust 自绘快捷翻译条。 */
+fun RustKeyboardView.openTranslateBar(source: String, target: String) {
+    val h = handle
+    if (destroyed || h == 0L) return
+    choicePopupOverlay.dismiss()
+    val hasCommands = Native.mobileOpenTranslateBar(h, source, target)
+    val committed = if (hasCommands) drainCommands() else false
+    syncComposingText(Native.mobilePreedit(h).orEmpty(), committed)
+    renderDirty()
+    notifyStripStateIfChanged(h)
+}
+
+/** 关闭 Rust 自绘顶部浮条；`confirmTranslate` 为 true 时若翻译条有译文则一并提交。 */
+fun RustKeyboardView.closeTopBar(confirmTranslate: Boolean = false) {
+    val h = handle
+    if (destroyed || h == 0L || !Native.mobileHasTopBar(h)) return
+    choicePopupOverlay.dismiss()
+    val hasCommands = Native.mobileCloseTopBar(h, confirmTranslate)
+    val committed = if (hasCommands) drainCommands() else false
+    syncComposingText(Native.mobilePreedit(h).orEmpty(), committed)
+    renderDirty()
+    notifyStripStateIfChanged(h)
+}
+
+/** 回传快捷翻译成功结果到 Rust 顶部浮条并同步实时译文预览。 */
+fun RustKeyboardView.setTranslateResult(seq: Long, translated: String) {
+    val h = handle
+    if (destroyed || h == 0L) return
+    if (Native.mobileSetTranslateResult(h, seq, translated)) {
+        syncComposingText(Native.mobilePreedit(h).orEmpty(), committed = false)
+        renderDirty()
+    }
+}
+
+/** 回传快捷翻译失败原因到 Rust 顶部浮条。 */
+fun RustKeyboardView.setTranslateError(seq: Long, message: String) {
+    val h = handle
+    if (destroyed || h == 0L) return
+    if (Native.mobileSetTranslateError(h, seq, message)) {
+        renderDirty()
+    }
+}
+
+internal fun RustKeyboardView.applyExtraTopHeight(heightDp: Float) {
+    val clamped = heightDp.coerceAtLeast(0f)
+    if (kotlin.math.abs(extraTopHeightDp - clamped) <= 0.5f) return
+    extraTopHeightDp = clamped
+    choicePopupOverlay.dismiss()
+    requestLayout()
 }
 
 /** 打开剪贴板或常用语面板（供全面屏底栏、浮层编辑返回等宿主入口调用）。 */
@@ -157,19 +223,95 @@ fun RustKeyboardView.openClipboardPanel(phrasesFirst: Boolean) {
 
 internal fun RustKeyboardView.notifyStripStateIfChanged(h: Long) {
     val accepts = Native.mobileAcceptsInlineSuggestions(h)
-    if (accepts != lastAcceptsSuggestions) {
+    val notice = Native.mobileHasNotice(h)
+    if (accepts != lastAcceptsSuggestions || notice != lastHasNotice) {
         lastAcceptsSuggestions = accepts
+        lastHasNotice = notice
         onStripStateChanged?.invoke()
     }
 }
 
 /** 响应系统 `onTrimMemory`，清空底图与文字缓存并落盘学习数据。 */
 fun RustKeyboardView.onMemoryWarning() {
-    clearClipThumbnails()
     val h = handle
     if (h != 0L) {
         Native.mobileMemoryWarning(h)
     }
+}
+
+/** 在候选条区域展示一条 Rust 自绘轻提示；`actionId` 非空时点它经 `Host.onNoticeAction` 回调。 */
+fun RustKeyboardView.showNotice(
+    message: String,
+    actionId: String = "",
+    durationMs: Long = 5000L,
+) {
+    val h = handle
+    if (destroyed || h == 0L) return
+    val nextTick = Native.mobileShowNotice(
+        h,
+        message,
+        actionId,
+        durationMs,
+        android.os.SystemClock.uptimeMillis(),
+    )
+    renderDirty()
+    onStripStateChanged?.invoke()
+    if (nextTick > 0L) scheduleTick(nextTick)
+}
+
+/** 收起顶部轻提示条。 */
+fun RustKeyboardView.hideNotice() {
+    val h = handle
+    if (destroyed || h == 0L) return
+    if (Native.mobileHideNotice(h)) {
+        renderDirty()
+        onStripStateChanged?.invoke()
+    }
+}
+
+/** 当前是否正展示顶部轻提示条。 */
+fun RustKeyboardView.hasNotice(): Boolean {
+    val h = handle
+    return !destroyed && h != 0L && Native.mobileHasNotice(h)
+}
+
+/** 关闭全屏剪贴板图片预览；若此前开着返回 true。 */
+fun RustKeyboardView.closeImagePreview(): Boolean {
+    val h = handle
+    if (destroyed || h == 0L) return false
+    if (Native.mobileCloseImagePreview(h)) {
+        renderDirty()
+        return true
+    }
+    return false
+}
+
+/** 当前是否正展示全屏剪贴板图片预览。 */
+fun RustKeyboardView.hasImagePreview(): Boolean {
+    val h = handle
+    return !destroyed && h != 0L && Native.mobileHasImagePreview(h)
+}
+
+/** 驱动 Rust 自绘局域网同步边缘霓虹灯（颜色与节奏与桌面 / iOS 一致）。 */
+fun RustKeyboardView.triggerSyncNeon(phase: String, speedBytesPerSec: Long = 0L) {
+    val h = handle
+    if (destroyed || h == 0L) return
+    // 键盘没显示时不亮灯，否则定时器会一直空转到这次同步结束
+    if (!windowVisible && phase != "stop") return
+    val animated = android.provider.Settings.Global.getFloat(
+        context.contentResolver,
+        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) > 0f
+    val nextTick = Native.mobileTriggerSyncNeon(
+        h,
+        phase,
+        speedBytesPerSec,
+        animated,
+        android.os.SystemClock.uptimeMillis(),
+    )
+    renderDirty()
+    if (nextTick > 0L) scheduleTick(nextTick)
 }
 
 /** 剪贴板监听记入新条目或跨设备同步完成时刷新剪贴板面板。 */

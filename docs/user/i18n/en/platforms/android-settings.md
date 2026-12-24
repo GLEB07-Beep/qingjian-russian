@@ -48,7 +48,8 @@ The right side of each row shows the current setting, such as the input method o
   - Candidates on the English keyboard: when on, tap a candidate to get it, and space, digits and punctuation commit the letters as typed; when off, letters on the English keyboard are committed directly without candidates.
 - **候选后面 (After candidates)**: three rows, emoji, 颜文字 (Kaomoji) and 符号 (Symbols), each set to 不显示 (Off) or at most 1–3 per word (`kaixin` → 开心 😄, `ku` → 哭 (T_T), `yuedengyu` → 约等于 ≈); by default 3 emoji and 1 each of kaomoji and symbols, the same as the items on the desktop Candidates page.
 - **标点与字形 (Punctuation and character forms)**:
-  - Full-width punctuation for Chinese: when off, comma, full stop, question mark and so on are half-width on the Chinese keyboard. A point after a digit is always half-width.
+  - Full-width punctuation for Chinese: when off, comma, full stop, question mark and so on are half-width on the Chinese keyboard.
+  - 数字后的句点保持半角 (Keep periods after digits half-width): on by default, so the point in `3.14` is half-width; when off, the Chinese keyboard gives 。 after a digit too. The point on the number keyboard isn't affected.
   - Auto-close paired punctuation: on the Chinese and Japanese keyboards, typing an opening bracket, quote or title mark adds the closing one with the cursor in between; on by default. 英文键盘也补全 (Also on the English keyboard) covers half-width brackets and double quotes and is off by default. See [Paired punctuation](../input/punctuation.md#Paired-punctuation).
   - Traditional character forms: the forms used when 繁体 (Traditional) is on in the function panel — Taiwan, Hong Kong or standard; see [Traditional Chinese output](../input/traditional.md).
 - **学习输入习惯 (Learn typing habits)**: when off, words you pick often and words you create are no longer remembered; what's already learned still affects ranking.
@@ -57,9 +58,9 @@ The right side of each row shows the current setting, such as the input method o
 
 设置 → 键盘 (Settings → Keyboard):
 
-- **尺寸 (Size)**: keyboard height, which you can also drag directly on the keyboard with ↕ in the toolbar; with full-screen adaptation on, a key is placed on each side of the gesture bar, and you can choose which; if both sides are set to 不放 (None), the strip goes away and the keyboard sits right above the gesture bar.
-- **按键 (Keys)**: key vibration (off / light / standard / strong; standard is the original feel), key label size (small / standard / large / extra large, separate from the candidate size), key popups, and layout (default / left-handed).
-- **手势 (Gestures)**: swipe typing, swipe up for symbols, long press for capitals, swipe up on delete to clear, slide space to move the cursor, hold space to talk, and keep Chinese when switching languages; see [Android: keyboard and typing](android.md).
+- **尺寸 (Size)**: keyboard height, which you can also drag directly on the keyboard with ↕ in the toolbar; with 全面屏适配 (Full-screen adaptation) on, the bottom of the keyboard is raised and each corner holds a key of your choice; if both corners are set to 不放 (None), the space is still kept with gesture navigation but not with three-button navigation. To put the keyboard at the very bottom, turn 全面屏适配 off.
+- **按键 (Keys)**: key vibration (off / light / standard / strong; standard is the original feel), key label size (small / standard / large / extra large, separate from the candidate size), key popups, hand layout (default / left-handed / right-handed), 空格旁显示句号键 (Show the full stop key next to space; on by default, and turning it off makes the space bar wider on the full keyboard so it's harder to mistype), 九宫格左侧标点 (Nine-key side punctuation; choose which marks are there and in what order — the first four are shown, slide for the rest), 常用符号 (Common symbols; choose what's in 常用 on the symbol panel and in what order, or just turn on 固定常用符号顺序 to stop it from sorting by use), and Enter sends message (off by default).
+- **手势 (Gestures)**: swipe typing, swipe up for symbols, swipe down to edit, long press for capitals, swipe up on delete to clear, slide space to move the cursor, hold space to talk, and keep Chinese when switching languages; see [Android: keyboard and typing](android.md).
 - **游戏键盘 (Game keyboard)**: a small, semi-transparent floating keyboard in landscape in the apps you tick; the transparency, size, glosses and the list of apps are on this page; see [Android: keyboard and typing](android.md#Game-keyboard).
 
 ## Appearance
@@ -87,4 +88,4 @@ The preview at the top of the page shows the current theme, light/dark mode and 
 
 - Export data: saves learned words, the vocabulary book, typing statistics and saved phrases as a zip file; choose where to save it in the system's save screen. Clipboard history and imported dictionaries aren't included.
 - Clear learning data: choose to clear typing habits (words you pick often, words you created, English words, your personal word order), the vocabulary book (all languages), or both; it takes effect immediately after confirming and can't be undone. Typing statistics, saved phrases, the clipboard, dictionaries and settings aren't affected.
-- 新版键盘引擎 (New keyboard engine): on by default; Qingjian draws the whole keyboard itself. If a particular phone shows garbled drawing or unresponsive keys, turn it off to go back to the old keyboard; both have the same features.
+- 新版键盘引擎 (New keyboard engine): on by default; Qingjian draws the whole keyboard itself. If a particular phone shows garbled drawing or unresponsive keys, turn it off to go back to the old keyboard. The old one is only a fallback; new features are added to the new keyboard only.

@@ -1,13 +1,21 @@
+mod archive;
+mod clear;
+mod cloud_blocked;
 mod code_words;
 mod decay;
 mod demotions;
+mod habits;
 mod learner_impl;
 #[cfg(test)]
 mod phrase_tests;
+mod sync;
 mod tables;
 
+pub use archive::{ImportHabitsDelta, ImportHabitsReport};
+pub use habits::{HabitEntry, HabitKey, HabitKind, HabitSnapshot};
+
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use decay::{DEFAULT_HALF_LIFE_DAYS, Decay};
 use foldhash::HashMap;
@@ -25,8 +33,19 @@ use crate::error::LearningError;
 /// 用户词文件名，与词频文件放同一目录；格式与主词库 TSV 相同（`词\t拼音\t词频`）。
 const USER_WORDS_FILE: &str = "user-words.tsv";
 
-/// 用户词在小词库里的词频。排序主要靠 weight，这个值只在同 weight 时起作用。
+/// 高意图用户词（用户逐字拼出或显式选云端词）在小词库里的词频。
 const USER_WORD_FREQUENCY: u32 = 100;
+
+/// 低意图系统自动造词（整句顺带合成或跨段自动拼词）在小词库里的词频，明显低于高意图用户词与主词库常用词；
+/// 落盘在 `user-words.tsv` 第 3 列保持向后兼容，读盘时据此还原层级。
+const AUTO_USER_WORD_FREQUENCY: u32 = 20;
+
+/// 低意图系统自动造词被用户显式复用满这么多次后自动转正为高意图用户词。
+const AUTO_WORD_PROMOTE_COUNT: u32 = 3;
+
+/// 低意图系统自动造词与偶发新学自造词（未满复用确认次数）的短衰减半衰期（天）：
+/// 两周不用即减半，避免一次误学长期盘踞首位；复用确认后回落到 90 天常规半衰期。
+const AUTO_WORD_HALF_LIFE_DAYS: f64 = 14.0;
 
 /// 个人 n-gram 文件名，与词频文件同目录：`前词\t后词\t次数`，句首用 `<s>`。
 const USER_NGRAM_FILE: &str = "user-ngram.tsv";
@@ -36,6 +55,9 @@ const USER_CHOICES_FILE: &str = "user-choices.tsv";
 
 /// 候选菜单里降权的词，与词频文件同目录：`输入串\t词\t降了几次`。
 const USER_DEMOTED_FILE: &str = "user-demoted.tsv";
+
+/// 用户主动删除的云联想词句，与词频文件同目录：每行一条（issue #1331）。
+const USER_CLOUD_BLOCKED_FILE: &str = "user-cloud-blocked.tsv";
 
 /// 一个词在一个输入串下最多降几次。
 const MAX_DEMOTION: u32 = 99;
@@ -51,6 +73,10 @@ const USER_TYPOS_FILE: &str = "user-typos.tsv";
 const USER_DAYS_FILE: &str = "user-days.tsv";
 const USER_ENGLISH_DAYS_FILE: &str = "user-english-days.tsv";
 const USER_TYPOS_DAYS_FILE: &str = "user-typos-days.tsv";
+
+/// 降权词与已删除云联想的记录日期侧车文件（只用于设置页显示，不参与排序也不衰减；旧记录留空）。
+const USER_DEMOTED_DAYS_FILE: &str = "user-demoted-days.tsv";
+const USER_CLOUD_BLOCKED_DAYS_FILE: &str = "user-cloud-blocked-days.tsv";
 
 /// 按输入串记的选择最多存多少条 (输入串, 词)，超过就整体减半（忘掉久远的偏好）。
 const MAX_CHOICE_ENTRIES: usize = 50_000;
@@ -83,8 +109,11 @@ pub struct FrequencyLearner {
     /// [`qingjian_core::Learner::flush`] 时写回的路径；`None` 表示只在内存里学习。
     path: Option<PathBuf>,
 
-    /// 用户词：词 → 全拼（空格分隔）。词库里没有、用户却选过的词（云联想接受的等）。
+    /// 用户词：词 → 全拼（空格分隔）。词库里没有、用户却选过的词（逐字造词、云联想、系统自动造词）。
     words: BTreeMap<String, String>,
+
+    /// 尚未转正的低意图系统自动造词集合（对应 `user-words.tsv` 里的低词频条目）。
+    auto_words: HashSet<String>,
 
     /// 用户词组成的小词库，随 `words` 重建。
     user_dictionary: Option<Dictionary>,
@@ -122,8 +151,23 @@ pub struct FrequencyLearner {
     /// 输入串 → (词 → 用户在候选菜单里降了它几次)。
     demoted: HashMap<String, HashMap<String, u32>>,
 
+    /// 降权词最近一次降权的 unix 天数（旧记录没有，显示时留空）。
+    demoted_days: HashMap<(String, String), u64>,
+
     /// 降权表自上次保存后是否有变化。
     demoted_dirty: bool,
+
+    /// 用户主动删除的云联想词句集合（后续云联想返回同文时直接过滤，issue #1331）。
+    cloud_blocked: BTreeSet<String>,
+
+    /// 已删除云联想的删除日期（unix 天数；旧记录没有，显示时留空）。
+    cloud_blocked_days: HashMap<String, u64>,
+
+    /// 云联想屏蔽表自上次保存后是否有变化。
+    cloud_blocked_dirty: bool,
+
+    /// 上次与磁盘同步时各张表的文件戳与键指纹：用于多进程（输入法 + 设置）无覆盖合并。
+    sync: sync::SyncState,
 }
 
 impl Default for FrequencyLearner {
@@ -136,6 +180,7 @@ impl Default for FrequencyLearner {
             dirty: false,
             path: None,
             words: BTreeMap::default(),
+            auto_words: HashSet::new(),
             user_dictionary: None,
             words_dirty: false,
             ngram: UserNgram::default(),
@@ -148,7 +193,12 @@ impl Default for FrequencyLearner {
             typos: HashMap::default(),
             typos_dirty: false,
             demoted: HashMap::default(),
+            demoted_days: HashMap::default(),
             demoted_dirty: false,
+            cloud_blocked: BTreeSet::new(),
+            cloud_blocked_days: HashMap::default(),
+            cloud_blocked_dirty: false,
+            sync: sync::SyncState::default(),
         }
     }
 }
@@ -201,6 +251,20 @@ impl FrequencyLearner {
     /// 一条带衰减计数的有效次数。
     fn effective(&self, entry: &Decay) -> u32 {
         entry.effective(self.today.get(), self.half_life_days)
+    }
+
+    /// 词频表分层衰减：尚未晋升的低意图系统自动造词用短半衰期（14 天），
+    /// 手动造的高意图用户词、已晋升自造词与普通词库词用常规半衰期（90 天）。
+    fn effective_word(&self, text: &str, entry: &Decay) -> u32 {
+        if self.half_life_days <= 0.0 {
+            return entry.count;
+        }
+        let half_life = if self.auto_words.contains(text) {
+            self.half_life_days.min(AUTO_WORD_HALF_LIFE_DAYS)
+        } else {
+            self.half_life_days
+        };
+        entry.effective(self.today.get(), half_life)
     }
 
     /// 衰减半衰期（天）；0 为不衰减。回放调参用（`--tune decay-days=`）。
@@ -269,7 +333,18 @@ impl FrequencyLearner {
             let skipped = learner.load_demoted(&source);
             note_skipped(&demoted_path, skipped);
         }
+        if let Some(source) = read_text_lossy(Self::demoted_days_path(&path).as_path())? {
+            learner.load_demoted_days(&source);
+        }
+        let cloud_blocked_path = Self::cloud_blocked_path(&path);
+        if let Some(source) = read_text_lossy(&cloud_blocked_path)? {
+            learner.load_cloud_blocked(&source);
+        }
+        if let Some(source) = read_text_lossy(Self::cloud_blocked_days_path(&path).as_path())? {
+            learner.load_cloud_blocked_days(&source);
+        }
         learner.path = Some(path);
+        learner.capture_sync();
         Ok(learner)
     }
 
@@ -291,6 +366,9 @@ impl FrequencyLearner {
             Self::typos_path(frequency_path),
             Self::typos_days_path(frequency_path),
             Self::demoted_path(frequency_path),
+            Self::demoted_days_path(frequency_path),
+            Self::cloud_blocked_path(frequency_path),
+            Self::cloud_blocked_days_path(frequency_path),
         ]
     }
 
@@ -353,6 +431,7 @@ impl FrequencyLearner {
             || self.choices_dirty
             || self.typos_dirty
             || self.demoted_dirty
+            || self.cloud_blocked_dirty
     }
 }
 

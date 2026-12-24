@@ -31,7 +31,8 @@ pub use script::translation_target;
 pub use surrounding_text::SurroundingText;
 
 use super::{
-    Engine, MIN_PREDICTION_LETTERS, PREDICTION_CANDIDATE_HINTS, SENTENCE_WORD_MAX_CHARS, query,
+    Engine, Learner, MIN_PREDICTION_LETTERS, PREDICTION_CANDIDATE_HINTS, SENTENCE_WORD_MAX_CHARS,
+    query,
 };
 use crate::candidate::Candidate;
 use crate::engine::commit::LastCommit;
@@ -166,8 +167,8 @@ impl Engine {
                 after,
             )
         };
-        // 双拼：问云端用的是解出来的全拼，不是敲的键
-        let decoded = self.decode(pinyin_source);
+        // 双拼：问云端用的是解出来的全拼，不是敲的键；开了全拼混输时取最优读法，避免把全拼输入按双拼残读
+        let decoded = self.best_decoded(pinyin_source);
         let pinyin_source: &str = decoded.as_ref().map_or(pinyin_source, |d| d.pinyin());
         let letters = pinyin_source.chars().filter(|c| *c != '\'').count();
         if letters < MIN_PREDICTION_LETTERS {
@@ -440,6 +441,17 @@ impl Engine {
                 if self.answer_panel_translation(prediction.sequence, &prediction.sentence) {
                     continue;
                 }
+                // 屏蔽词与云联想删除表对非翻译类云端返回一律生效（issue #1331）
+                if !is_translation(pending.kind) {
+                    let suppressed = |text: &str| {
+                        self.blocked.iter().any(|word| text.contains(word.as_str()))
+                            || self.learner.is_cloud_blocked(text)
+                    };
+                    prediction.words.retain(|word| !suppressed(&word.text));
+                    if prediction.sentence.as_deref().is_some_and(suppressed) {
+                        prediction.sentence = None;
+                    }
+                }
                 // 问字的答案、翻译的译文和敲的拼音本来就对不上，只有组句联想的云端词要校验
                 if pending.kind == PredictionKind::Question {
                     let guess = &pending.question_guess;
@@ -486,7 +498,7 @@ impl Engine {
     /// 只留下拼音对得上的云端词：汉字逐字配拼音，英文逐词配原文，拼音与输入的编辑距离在容许范围内
     /// （简拼不算错，允许少量错字 / 漏字 / 多字，纠错就靠这个）。模型偶尔会给出根本不是这个拼音的词，这些不进候选。
     pub(super) fn validate_cloud_words(&self, words: &mut Vec<CloudWord>) {
-        let decoded = self.decode(self.composition.scope());
+        let decoded = self.best_decoded(self.composition.scope());
         let typed = decoded
             .as_ref()
             .map_or(self.composition.scope(), |d| d.pinyin());
@@ -592,6 +604,7 @@ impl Engine {
             erased: 0,
             log_id,
             phrase,
+            skipped_penalty: None,
         };
         self.remember_commit(commit);
         self.take_held() + &traditional_text
@@ -675,7 +688,7 @@ impl Engine {
             return None;
         }
         let chars: Vec<String> = candidate.text.chars().map(String::from).collect();
-        let decoded = self.decode(self.composition.scope());
+        let decoded = self.best_decoded(self.composition.scope());
         let typed = decoded
             .as_ref()
             .map_or(self.composition.scope(), |d| d.pinyin());

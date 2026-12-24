@@ -40,13 +40,15 @@ On macOS and Windows, in horizontal layout, you can tick 横排时 ↑ / ↓ 展
 
 - `↑` / `↓` expand the row into a grid of 6 rows (one row per page of candidates) and move to the previous or next row at the same time; pressing `↑` on the first row returns to the first candidate.
 - `←` / `→` move between candidates (also when not expanded); after `←` reaches the first candidate, pressing it again moves the pinyin cursor, and once `→` brings the cursor back to the end it moves between candidates again.
-- Number keys pick within the row the highlight is on; when the highlight moves past the top or bottom edge of the grid it scrolls by row, and paging keys turn a whole screen.
+- Number keys pick within the row the highlight is on; when the highlight moves past the top or bottom edge of the grid it scrolls by row, and paging keys turn a whole screen by default.
 - Once expanded, the window keeps its size for the rest of that input; candidates longer than four characters are cut off with "…" in their cell. Type more pinyin or press `Esc` to collapse back to one row.
 
 When unticked, keys in horizontal layout work as in vertical layout: `↑` / `↓` move the highlight one at a time and `←` / `→` move the pinyin cursor.
 
-A second tick box, 横排时翻页键也展开成多行 (Paging keys also expand to rows in horizontal layout) (unticked by default), is for people who would rather not reach for the arrow keys: when ticked, in horizontal layout the paging keys (main paging keys such as `-` `=`, any extra paging keys you ticked, `PageUp` / `PageDown`, `Tab` / `Shift + Tab`, clicking the arrows beside the page number, and on Windows scrolling the wheel over the candidates) expand the row into the grid like `↓` and move to the next (or previous) row; once expanded, each press turns a whole screen.
+A second tick box, 横排时翻页键也展开成多行 (Paging keys also expand to rows in horizontal layout) (unticked by default), is for people who would rather not reach for the arrow keys: when ticked, in horizontal layout the paging keys (main paging keys such as `-` `=`, any extra paging keys you ticked, `PageUp` / `PageDown`, `Tab` / `Shift + Tab`, clicking the arrows beside the page number, and on Windows scrolling the wheel over the candidates) expand the row into the grid like `↓` and move to the next (or previous) row; once expanded, each press turns a whole screen by default.
 Once expanded, `↑` `↓` `←` `→` move as in the grid described above, whether or not 横排时 ↑ / ↓ 展开成多行 is ticked.
+
+To step one row at a time with paging keys once the grid is expanded instead of jumping a whole screen, also tick 矩阵展开后翻页键逐行移动（不翻整屏） (Page keys step one row at a time when expanded) (unticked by default; available on macOS and Windows when in horizontal layout with either expansion option ticked, controlled by `[general] grid_page_keys_by_row`).
 
 ## Showing tones on the pinyin line
 
@@ -64,7 +66,7 @@ If you prefer candidates in a single colour, turn off 候选差异字高亮 (Hig
 - **Font**: Follow theme by default (falling back to the system font when a theme does not specify one), and remembered **per theme**. Picking a custom font applies only to the current theme (overriding the theme's own body font such as 樱花's Songti or a theme's bundled pixel font, while decorative fonts such as 樱花's Georgia italic tagline stay as they are); switching to another theme or importing a new one keeps each theme's own font setting.
 - **Rare characters on Windows**: when the system's extended SimSun fonts are installed, the candidate window uses them automatically for rare characters. There is no need to change your theme or font. Characters not covered by the installed fonts may still appear as missing glyphs.
 - **Candidate size, gloss size**: the theme's sizes by default; 恢复主题字号与粗细 (Restore theme sizes and weight) goes back to them, and they then follow the new theme when you switch themes.
-- **Candidate text weight**: how bold candidates are, 100 thinnest, 400 regular, 500 medium, 700 bold, one step at a time; follows the theme by default and is restored together with the sizes. Only the candidate text changes; numbers, pinyin and glosses stay as they are. Windows only for now.
+- **Candidate text weight**: how bold candidates are, 100 thinnest, 400 regular, 500 medium, 700 bold, one step at a time; follows the theme by default and is restored together with the sizes. Only the candidate text changes; numbers, pinyin and glosses stay as they are. Applies with the Qingjian renderer on macOS and Windows; Linux uses Fcitx's own candidate panel.
 
 ## Motion
 

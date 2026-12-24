@@ -12,6 +12,9 @@ description: "Typing dates, times and weekdays with rq / sj / xq; calculating, w
 | `jq` / `jr` | Upcoming solar terms or common festivals, including today, in date order (1901–2099). |
 | `riqi` / `shijian` / `xingqi` | When 日期 (date), 时间 (time) or 星期 (weekday) appears, the first three forms follow that candidate. The rest go to the end of the list. |
 
+With double pinyin and Zhuyin these shortcuts are common syllables, so they don't bring up dates; typing 日期, 时间 or 星期 still does.
+If you don't want them in full pinyin or Wubi, turn off 日历快捷缩写 (Calendar shortcuts) in 设置 → 快捷键 (Settings → Shortcuts). Dates typed with `v`, and the forms that follow 日期, 时间 and 星期, are not affected.
+
 Use `sji` for 世纪 (century). `vnow` and its day offsets use the same date formats as `rq`. Common formats come first.
 
 | Input | First three | The rest (examples) |
@@ -34,10 +37,25 @@ Start with `v`:
 | `vnow+4` / `vnow-4` | Four days from now / four days ago. `vnow;4` works too (semicolon or colon; without a sign it counts forward) |
 | `v1234.9.9-7` / `v1234.9.9+30` | Seven days before / thirty days after a given date. Only complete dates, and the offset sign must differ from the date separator |
 
-- A date is recognized as **a four-digit year + month + day**; if the year isn't four digits (`v98-3-8`) or the month and day aren't valid (`v1998-2-30`), it's treated as a calculation. A bare year and a year-month also need four digits (`v1632` looks up the fifth year of Chongzhen; `v123` stays a calculation), while a full three-part date drops to three (`v755.4.1` is the fourteenth year of Tianbao).
+- A date is recognized as **a four-digit year + month + day**; if the year isn't four digits (`v98-3-8`) or the month and day aren't valid (`v1998-2-30`), it's treated as a calculation. A bare year and a year-month also need four digits (`v123` stays a calculation), while a full three-part date drops to three (`v755.4.1`). A date also gets lunar-calendar and reign-title forms, see “Lunar calendar and reign titles” below.
 - `-` and `/` can be either date separators or minus: `v1998-3-8` gives both the date forms and the calculation result, date first. Forms that can't be read (`v1-2-3`) are treated as a calculation.
 - After a `v`, digits and operators all go into the expression and are no longer used to pick or page; to pick the second item, use `↑` / `↓` and `Space`. `Enter` outputs what you typed as is.
 - English words starting with `v` (`very`) aren't affected and still get English candidates.
+
+### Lunar calendar and reign titles
+
+A date after `v` also gets lunar-calendar and reign-title forms at the precision you typed, after the first three Gregorian forms:
+
+| Input | Reign form | Lunar form |
+|---|---|---|
+| `v1632` (year) | 崇祯五年, 天聪六年 | 农历一六三二年 |
+| `v1910.2` (month) | 宣统元年腊月, 宣统二年正月 | 农历一九一〇年正月 |
+| `v1910.2.20` (day) | 宣统二年, 宣统二年正月十一 | 农历一九一〇年正月十一 |
+
+- A Gregorian month can span two or three lunar months; all of them are listed, each counted in its own lunar year.
+- Reign changes follow the lunar month: 1 May 1644 is still lunar March and belongs to Chongzhen 17; Shunzhi 1 starts in lunar April.
+- When several reigns share a day, those of the main Central Plains dynasties come first (`v755.4.1` gives Tianbao 14 before Daxing of Balhae); coexisting regimes and rebel reigns follow.
+- The reign table ships with the input method and runs from Jianyuan of the Western Han to Xuantong of the Qing. It is compiled from the Chinese Wikipedia list of Chinese era names and published under CC BY-SA 4.0, see [qingjian-dicts](https://github.com/qingjian-team/qingjian-dicts/tree/main/official/reigns/reigns).
 
 ## Timestamps
 
@@ -141,6 +159,9 @@ For a character you can't read, type `u` followed by the pinyin of each componen
 ## Changing the prefix letters
 
 `v` and `u` can be changed under 表达式 (Expression) and 问字 (Ask about a character) in 设置 → 快捷键 (Settings → Shortcuts). Only v, u and i are allowed (no pinyin syllable starts with them); picking a letter that's already in use swaps the two.
+
+Choose 关闭 (Off) for one you don't use: with 问字 (Character lookup) off, English words starting with `u` (such as `unfortunately`) get candidates and completions as usual, and the same goes for 表达式 (Expressions). In double pinyin this also turns off the matching `Shift + V` or `Shift + U`.
+In English mode these letters are always plain letters, so there is nothing to turn off: `un` gives English words such as under right away.
 
 With double pinyin and Wubi–pinyin mixed input, v / u / i are all code keys, so hold `Shift` instead: `Shift + V` followed by a calculation (`V1+2`), `Shift + U` followed by pinyin or a code point (`U4e00`), as in Sogou and Microsoft double pinyin. This only works before you've started typing pinyin; if you've changed the prefix letters, use the new letter with `Shift`.
 Wubi on its own has none of these prefixes.

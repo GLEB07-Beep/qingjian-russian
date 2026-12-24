@@ -23,7 +23,7 @@ use std::sync::Arc;
 use super::input_log::ChoiceNote;
 use super::{Engine, Learner};
 use crate::sentence::{LanguageModel, segment_text};
-use crate::{Candidate, CandidateKind};
+use crate::{Candidate, CandidateKind, Correction};
 
 use crate::engine::keys::take_last_chars;
 pub use char_table::CharTable;
@@ -61,6 +61,16 @@ const ENGLISH_RANK_LOG_PROB: [f64; 5] = [-0.171, -3.02, -3.02, -4.561, -5.659];
 
 /// 语言模型不认识的字（同文本切词）。
 const UNKNOWN_LOG_PROB: f64 = -18.5;
+
+/// 首位为未学过词库词时，至少有这么多汉字前文才放宽静态词频位置先验与二元 LM 权重，
+/// 避免把单字/空前文噪音误当真实语境。
+const UNLEARNED_CONTEXT_MIN_HAN: usize = 2;
+
+/// 未学过词库词且有真实中文前文时，敲出读音那一组的语言模型与位置先验缩放（其他读法不缩，见 `rerank_choices`）：
+/// 完整位置先验（-3.37 nat）本为保护个人学习设，静态词频下会压死知意按长程语境判出的同音词；
+/// 保留 0.25 位置先验（-0.84 nat）作防噪平局保护、0.7 语言模型分兼顾局部搭配，已学词仍保持完整先验。
+const UNLEARNED_CONTEXT_LM_SCALE: f64 = 0.7;
+const UNLEARNED_CONTEXT_PRIOR_SCALE: f64 = 0.25;
 
 impl Engine {
     /// 接上或卸掉选词模型（后台线程随之起停）。
@@ -147,24 +157,52 @@ impl Engine {
     }
 
     /// 查询的最后一步：这页有分就按模型重排，没分记下等壳来取（返回刚记下的待打分请求，供上层按需留存快照）。
-    pub(super) fn rerank_choices(&self, items: &mut Vec<Candidate>) -> Option<ChoiceRequest> {
+    /// `correction` 是这次查询生效的整段纠错：候选按纠正后的拼音查出来，对齐也要用纠正后的拼音。
+    pub(super) fn rerank_choices(
+        &self,
+        items: &mut Vec<Candidate>,
+        correction: Option<&Correction>,
+    ) -> Option<ChoiceRequest> {
         let choice = self.choice.as_ref()?;
         let english = self.english_mode;
         let scope = self.composition.scope();
-        let keys = self.choice_alignment_keys(scope, items, english, &*choice.model)?;
-        // 英文模式只比英文补全，和敲的一样的那个词留在原位；中文模式只比中文，夹在里面的英文词、emoji 不动
-        let mut whole: Vec<(usize, Vec<u32>)> = Vec::new();
+        let keys = match correction {
+            Some(correction) if !english => correction.segmentation.joined(""),
+            _ => self.choice_alignment_keys(scope, items, english, &*choice.model)?,
+        };
+        // 英文模式只比英文补全，和敲的一样的那个词留在原位；中文模式只比中文，夹在里面的英文词、emoji 不动。
         // 敲错边读出的备选不比：知意把 `suran` 的 虽然 当成 `su` 是 `sui` 的简拼对齐上，重排里的语言模型分与位置先验
         // 只看词常不常用，会把它顶到用户敲对的 肃然 前面（上屏 → 商品、这俩 → 这里 都是这么丢的）。
         // 用户在这串键下手动降权的候选也不参与重排，避免选词模型把刚降权的词又拉回首位。
+        //
+        // 整句在重排前最多放了 `CHOICE_SENTENCE_CANDIDATES`（16）条供模型挑，会在重排后按长度截断。
+        // 为避免 16 条整句在 Balanced（window=9）/ Saver（window=5）下把紧跟其后的全覆盖词库词
+        // （如 `buxuya` 的「不需要」、`yaobuya` 的「要不要」）挤出重排窗口，这里先预留紧随整句块后的可对齐词级候选。
+        let window = self.choice_tier.window();
         let corrected = self.corrected_alternates.borrow();
-        for (index, candidate) in items.iter().enumerate().take(self.choice_tier.window()) {
+        let direct_aux = self.direct_aux_consumptions.borrow();
+        let direct_aux_active = direct_aux.scope == scope && !direct_aux.consumptions.is_empty();
+        let align_candidate = |candidate: &Candidate| -> Option<Vec<u32>> {
             if corrected.contains(&candidate.text)
                 || self.learner.demotion(scope, &candidate.text) > 0
             {
-                continue;
+                return None;
             }
-            let units = match candidate.kind {
+            if direct_aux_active {
+                let recorded = direct_aux.consumptions.iter().find(|(t, k, s, _)| {
+                    t == &candidate.text && *k == candidate.kind && s == &candidate.syllables
+                });
+                if direct_aux.strict_choice_filter {
+                    // 直接辅码主路径下只比吃满整段作用域的辅码命中候选，避免 3 键单字后的 2 键普通单字反超辅码命中
+                    if !recorded.is_some_and(|(_, _, _, consumed)| *consumed == scope.len()) {
+                        return None;
+                    }
+                } else if recorded.is_some() {
+                    // 标准双拼里顺带插入的第 2 位直接辅码备选词不参与音码重排
+                    return None;
+                }
+            }
+            match candidate.kind {
                 CandidateKind::English
                     if english && !candidate.text.eq_ignore_ascii_case(&keys) =>
                 {
@@ -174,10 +212,52 @@ impl Engine {
                     choice.model.align(&keys, &candidate.syllables)
                 }
                 _ => None,
-            };
-            if let Some(units) = units {
-                whole.push((index, units));
             }
+        };
+        let mut whole: Vec<(usize, Vec<u32>)> = Vec::new();
+        if english {
+            for (index, candidate) in items.iter().enumerate().take(window) {
+                if let Some(units) = align_candidate(candidate) {
+                    whole.push((index, units));
+                }
+            }
+        } else {
+            let mut extra_chinese: Vec<(usize, Vec<u32>)> = Vec::new();
+            let trailing_words_start = items
+                .iter()
+                .position(|c| c.kind == CandidateKind::Sentence)
+                .and_then(|first_sent| {
+                    items[first_sent..]
+                        .iter()
+                        .position(|c| c.kind != CandidateKind::Sentence)
+                        .map(|offset| first_sent + offset)
+                });
+            let lead_syllables = items
+                .iter()
+                .find(|c| matches!(c.kind, CandidateKind::Chinese | CandidateKind::Sentence))
+                .map_or(0, |c| c.syllables.len());
+            if let Some(start) = trailing_words_start
+                && start >= window
+            {
+                for (offset, candidate) in items[start..].iter().take(window).enumerate() {
+                    if candidate.kind == CandidateKind::Chinese
+                        && candidate.syllables.len() == lead_syllables
+                        && let Some(units) = align_candidate(candidate)
+                    {
+                        extra_chinese.push((start + offset, units));
+                        if extra_chinese.len() >= 3.min(window.saturating_sub(1)) {
+                            break;
+                        }
+                    }
+                }
+            }
+            let lead_budget = window.saturating_sub(extra_chinese.len());
+            for (index, candidate) in items.iter().enumerate().take(lead_budget) {
+                if let Some(units) = align_candidate(candidate) {
+                    whole.push((index, units));
+                }
+            }
+            whole.extend(extra_chinese);
         }
         if whole.len() < MIN_CANDIDATES {
             return None;
@@ -207,9 +287,12 @@ impl Engine {
         let lead = &items[whole[0].0];
         let aligned = |k: usize| whole[k].1 == request.typed;
         let has_peers = (1..whole.len()).any(aligned);
-        // 只有一条组句、另一读法的同长度词库词拿到过半概率时，按同一尺度比较二者。
-        // 否则负的语言模型分只在组句侧减半，可能让临时拼出的词反超高置信度补全。
-        let compare_as_words = lead.kind == CandidateKind::Sentence
+        let multi_sentence_pool = lead.syllables.len() >= crate::engine::ALTERNATE_MIN_SYLLABLES;
+        // 1–2 音节后台只有单条整句，沿用「仅当另一读法词库词拿到过半概率时按词尺度比较」的规则，
+        // 避免把 2 字组句（`zaifa → 在发`、`zhizai → 只在`）的负语言模型分翻倍压给同音词库词；
+        // 3 音节及以上后台有 16 条整句池，同池混有词库词（`Chinese`）与整句（`Sentence`）时统一用 1.0 公平比较。
+        let compare_as_words = !multi_sentence_pool
+            && lead.kind == CandidateKind::Sentence
             && !has_peers
             && whole
                 .iter()
@@ -220,6 +303,10 @@ impl Engine {
                         && items[*index].kind == CandidateKind::Chinese
                         && *probability > -std::f64::consts::LN_2
                 });
+        let all_sentences = !english
+            && whole
+                .iter()
+                .all(|(index, _)| items[*index].kind == CandidateKind::Sentence);
         let model = self.language_model();
         let phrase = (!english)
             .then_some(self.phrase_model.as_ref())
@@ -232,6 +319,34 @@ impl Engine {
         let previous = (!english)
             .then(|| last_word(&request.context, model))
             .flatten();
+        // 计算未截断前的后台整句池对后面词级候选名次的虚增偏移：
+        // 前台只会展示该长度上限条数的整句，紧随其后的词级候选先验应按真实展示位置算，而不是按 16 条池尾算。
+        let sent_display_cap = if english {
+            WINDOW
+        } else {
+            let syls = items[whole[0].0].syllables.len();
+            crate::engine::query::sentence_display_limit(syls)
+        };
+        let sentence_count_before = |target_index: usize| {
+            items[..target_index]
+                .iter()
+                .filter(|c| c.kind == CandidateKind::Sentence)
+                .count()
+        };
+        let lead_learned = !english
+            && (self.learner.choice_weight(&keys, &lead.text) > 0
+                || self.learner.weight(&lead.text) > 0);
+        // 首位是未学过的词库词且有真实中文前文时，首位顺序只反映静态词频而非个人习惯，放宽先验权重让模型按语境裁决；
+        // 已学词仍保持完整位置先验保护个人选择习惯。
+        let unlearned_word_with_context = !english
+            && lead.kind == CandidateKind::Chinese
+            && !lead_learned
+            && request
+                .context
+                .chars()
+                .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
+                .count()
+                >= UNLEARNED_CONTEXT_MIN_HAN;
         let scores: Vec<ChoiceScore> = (0..whole.len())
             .map(|k| {
                 let rank = whole[k].0;
@@ -248,17 +363,44 @@ impl Engine {
                                 * text_log_prob(previous.as_deref(), &request.texts[k], model)
                         }
                     };
-                    let scale = if items[rank].kind == CandidateKind::Sentence
+                    let scale = if multi_sentence_pool {
+                        if all_sentences {
+                            profile.sentence_terms_scale
+                        } else {
+                            1.0
+                        }
+                    } else if lead.kind == CandidateKind::Sentence
+                        && items[rank].kind == CandidateKind::Sentence
                         && !(k == 0 && compare_as_words)
                     {
                         profile.sentence_terms_scale
                     } else {
                         1.0
                     };
-                    (
-                        scale * lm,
-                        scale * profile.rank_weight * CHINESE_RANK_LOG_PROB[rank.min(WINDOW - 1)],
-                    )
+                    let prior_rank = if items[rank].kind == CandidateKind::Chinese {
+                        let excess = sentence_count_before(rank).saturating_sub(sent_display_cap);
+                        rank.saturating_sub(excess)
+                    } else {
+                        rank
+                    };
+                    // 只放宽敲出读音的这一组：组内先后只是静态词频，先验缩到 0.25、语言模型分缩到 0.7 让模型按语境挑；
+                    // 其他读法与补全（`jiasha` 读成 加上、`taowa` 读成 逃亡）保持满额语言模型分与完整先验，
+                    // 两边尺度不同是有意的：放宽后仍要护住用户敲的读音，不让模型借语境把猜测词顶上来
+                    if unlearned_word_with_context && aligned(k) {
+                        (
+                            UNLEARNED_CONTEXT_LM_SCALE * lm,
+                            UNLEARNED_CONTEXT_PRIOR_SCALE
+                                * profile.rank_weight
+                                * CHINESE_RANK_LOG_PROB[prior_rank.min(WINDOW - 1)],
+                        )
+                    } else {
+                        (
+                            scale * lm,
+                            scale
+                                * profile.rank_weight
+                                * CHINESE_RANK_LOG_PROB[prior_rank.min(WINDOW - 1)],
+                        )
+                    }
                 };
                 ChoiceScore {
                     text: request.texts[k].clone(),
@@ -288,7 +430,7 @@ impl Engine {
                 best = preferred;
             }
         }
-        if let Some(chosen) = self.chosen_long_word(items, &whole, &keys, best) {
+        if let Some(chosen) = self.chosen_long_word(items, &whole, &keys, correction, best) {
             best = chosen;
         }
         *self.last_choice_scores.borrow_mut() = scores;
@@ -324,7 +466,10 @@ impl Engine {
         }
         if self.direct_aux_active() {
             let snapshot = self.direct_aux_consumptions.borrow();
-            if snapshot.scope == scope && !snapshot.consumptions.is_empty() {
+            if snapshot.strict_choice_filter
+                && snapshot.scope == scope
+                && !snapshot.consumptions.is_empty()
+            {
                 return items.iter().find_map(|candidate| {
                     if !matches!(
                         candidate.kind,
@@ -384,16 +529,23 @@ impl Engine {
         items: &[Candidate],
         whole: &[(usize, Vec<u32>)],
         keys: &str,
+        correction: Option<&Correction>,
         best: usize,
     ) -> Option<usize> {
-        let weight = |k: usize| self.learner.choice_weight(keys, &items[whole[k].0].text);
+        // 全拼打错时选择记在敲的原串名下，打对时记在正确的拼音名下，两边都算
+        let weight = |k: usize| {
+            let text = &items[whole[k].0].text;
+            let typed = correction.map_or(0, |c| self.learner.choice_weight(&c.original, text));
+            typed.max(self.learner.choice_weight(keys, text))
+        };
         (0..whole.len())
             .filter(|&k| {
                 let candidate = &items[whole[k].0];
                 match candidate.kind {
                     CandidateKind::Chinese => {
                         candidate.text.chars().count() >= CHOSEN_WORD_MIN_CHARS
-                            || self.is_user_word(candidate)
+                            || (self.is_user_word(candidate)
+                                && !self.learner.is_auto_user_word(&candidate.text))
                     }
                     CandidateKind::Sentence => {
                         candidate.text.chars().count() >= CHOSEN_WORD_MIN_CHARS

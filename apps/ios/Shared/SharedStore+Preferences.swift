@@ -24,7 +24,14 @@ extension SharedStore {
 
     static var haptic: Bool {
         get { bool(forKey: hapticKey, defaultValue: true) }
-        set { defaults.set(newValue, forKey: hapticKey) }
+        set {
+            defaults.set(newValue, forKey: hapticKey)
+            if !newValue {
+                defaults.set(0, forKey: hapticLevelKey)
+            } else if defaults.object(forKey: hapticLevelKey) != nil && defaults.integer(forKey: hapticLevelKey) == 0 {
+                defaults.set(2, forKey: hapticLevelKey)
+            }
+        }
     }
 
     static var keyPopup: Bool {
@@ -42,9 +49,33 @@ extension SharedStore {
         set { defaults.set(newValue, forKey: keepChineseKey) }
     }
 
+    /// 面板常用手排布：`"STANDARD"` / `"LEFT_THUMB"` / `"RIGHT_THUMB"`；兼容老版本的 `leftThumbKey`。
+    static var arrangement: String {
+        get {
+            if let stored = defaults.string(forKey: arrangementKey),
+               stored == "STANDARD" || stored == "LEFT_THUMB" || stored == "RIGHT_THUMB" {
+                return stored
+            }
+            return defaults.bool(forKey: leftThumbKey) ? "LEFT_THUMB" : "STANDARD"
+        }
+        set {
+            let normalized = (newValue == "LEFT_THUMB" || newValue == "RIGHT_THUMB") ? newValue : "STANDARD"
+            defaults.set(normalized, forKey: arrangementKey)
+            defaults.set(normalized == "LEFT_THUMB", forKey: leftThumbKey)
+        }
+    }
+
+    static var thumbSideCode: UInt8 {
+        switch arrangement {
+        case "LEFT_THUMB": return 1
+        case "RIGHT_THUMB": return 2
+        default: return 0
+        }
+    }
+
     static var leftThumb: Bool {
-        get { defaults.bool(forKey: leftThumbKey) }
-        set { defaults.set(newValue, forKey: leftThumbKey) }
+        get { arrangement == "LEFT_THUMB" }
+        set { arrangement = newValue ? "LEFT_THUMB" : "STANDARD" }
     }
 
     static var toolbarCsv: String? {
@@ -57,6 +88,87 @@ extension SharedStore {
             }
         }
     }
+
+    static var nineKeyPunctJson: String? {
+        get { defaults.string(forKey: nineKeyPunctKey) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: nineKeyPunctKey)
+            } else {
+                defaults.removeObject(forKey: nineKeyPunctKey)
+            }
+        }
+    }
+
+    static var commonSymbolsJson: String? {
+        get { defaults.string(forKey: commonSymbolsKey) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: commonSymbolsKey)
+            } else {
+                defaults.removeObject(forKey: commonSymbolsKey)
+            }
+        }
+    }
+
+    static var pinCommonSymbols: Bool {
+        get { defaults.bool(forKey: pinCommonSymbolsKey) }
+        set { defaults.set(newValue, forKey: pinCommonSymbolsKey) }
+    }
+
+    static func parseSymbolListJson(_ raw: String?) -> [String] {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+            return []
+        }
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in arr {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && seen.insert(trimmed).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+
+    static func encodeSymbolListJson(_ items: [String]) -> String? {
+        var seen = Set<String>()
+        var cleaned: [String] = []
+        for item in items {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && seen.insert(trimmed).inserted {
+                cleaned.append(trimmed)
+            }
+        }
+        guard !cleaned.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: cleaned),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return json
+    }
+
+    /// 一种符号列表的缺省内容、「快捷添加」候选与条数上限，都由 Rust 侧给。
+    struct SymbolPreset: Decodable {
+        var defaults: [String] = []
+        var quick: [String] = []
+        var max = 0
+    }
+
+    private struct SymbolPresets: Decodable {
+        var nine_key = SymbolPreset()
+        var common = SymbolPreset()
+    }
+
+    private static let symbolPresets: SymbolPresets = {
+        guard let ptr = qj_mobile_symbol_presets_json() else { return SymbolPresets() }
+        return (try? JSONDecoder().decode(SymbolPresets.self, from: Data(String(cString: ptr).utf8))) ?? SymbolPresets()
+    }()
+
+    static var nineKeyPreset: SymbolPreset { symbolPresets.nine_key }
+    static var commonSymbolsPreset: SymbolPreset { symbolPresets.common }
 
     static var fullWidthPunct: Bool {
         get { bool(forKey: fullWidthPunctKey, defaultValue: true) }
@@ -71,6 +183,11 @@ extension SharedStore {
     static var flickSymbols: Bool {
         get { bool(forKey: flickSymbolsKey, defaultValue: true) }
         set { defaults.set(newValue, forKey: flickSymbolsKey) }
+    }
+
+    static var flickDownEdit: Bool {
+        get { bool(forKey: flickDownEditKey, defaultValue: false) }
+        set { defaults.set(newValue, forKey: flickDownEditKey) }
     }
 
     static var flickClear: Bool {
@@ -106,6 +223,11 @@ extension SharedStore {
     static var longPressUpper: Bool {
         get { defaults.bool(forKey: longPressUpperKey) }
         set { defaults.set(newValue, forKey: longPressUpperKey) }
+    }
+
+    static var showPeriodKey: Bool {
+        get { bool(forKey: showPeriodKeyKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: showPeriodKeyKey) }
     }
 
     static var shuangpinScheme: String {
@@ -403,7 +525,7 @@ extension SharedStore {
         set {
             let clamped = max(0, min(3, newValue))
             defaults.set(clamped, forKey: hapticLevelKey)
-            haptic = clamped > 0
+            defaults.set(clamped > 0, forKey: hapticKey)
         }
     }
 

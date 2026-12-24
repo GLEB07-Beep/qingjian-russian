@@ -70,6 +70,10 @@ pub struct GeneralConfig {
     /// 候选窗口主题 id（主题目录名），读用 [`Self::theme_id`]。旧写法里这一项是外观，见上。
     pub theme: String,
 
+    /// 启用独立日历快捷缩写（`rq` / `sj` / `xq` / `jq` / `jr`，缺省开；双拼 / 注音下不按原键触发）。
+    /// 关掉后这些缩写不再插进候选，`v` 模式与「日期 / 时间 / 星期」关键词扩展不受影响（#1333）。
+    pub calendar_shortcuts: bool,
+
     /// 单打 `rq` / `sj` / `xq` / `jq` / `jr` 时，把整组写法排到词的前面。
     /// 缺省关：只用简拼的人（`sj` 想打「手机」）会整页看不到词。
     pub calendar_shortcuts_first: bool,
@@ -89,6 +93,10 @@ pub struct GeneralConfig {
     /// 横排时翻页键（主翻页键、额外翻页键、PageUp / PageDown、Tab）也把单行展开成矩阵，与 `↓` 展开同一套。
     /// 缺省关：翻页键照旧整页翻（#805）。
     pub grid_page_keys: bool,
+
+    /// 矩阵展开后翻页键（主翻页键、额外翻页键、PageUp / PageDown、Tab）每次逐行移动，而不是一次翻一整屏（#846）。
+    /// 缺省关：展开后翻页键一次翻一屏（6 行）。
+    pub grid_page_keys_by_row: bool,
 
     /// 竖排的候选窗口放在光标上方时（下方放不下）候选倒着排，1 在最下面、紧挨输入行。缺省关：1 总在最上面。
     pub vertical_reverse_above: bool,
@@ -175,7 +183,7 @@ pub struct GeneralConfig {
     /// 连按两次 Shift 时切换到的第三输入法；缺省关。当前先保存用户选择，运行时接入随第三输入法实现补上。
     pub double_shift_input: ThirdInputMethod,
 
-    /// 中文模式下不在组句时敲的标点转成全角（`，。？！` 等，数字后的 `.` 保持半角）。
+    /// 中文模式下不在组句时敲的标点转成全角（`，。？！` 等；数字后的 `.` 见 `half_width_period_after_digit`）。
     /// Windows 悬浮状态条上可点切换；macOS 在偏好设置中选择默认模式。
     pub full_width_punctuation: bool,
 
@@ -192,6 +200,9 @@ pub struct GeneralConfig {
     /// 中文标点开着也保持半角的符号，几个字符连写（如 `` ` `` 让它出反引号而不是 `·`，#893）；缺省空。
     /// 只认会转全角的标点，别的字符忽略。
     pub half_width_symbols: String,
+
+    /// 中文标点开着、光标前紧挨着数字时 `.` 保持半角（`3.14`，#1022）；关了出 `。`。小键盘的点一律半角。缺省开。
+    pub half_width_period_after_digit: bool,
 
     /// 组句中敲会转全角的标点（`,` `.` `?` `!` 等，翻页键除外）先把高亮候选上屏、再补该标点
     ///（`nihao,` 一气打完「你好，」）。缺省关：标点进英文直输段整段原样上屏，与以前一致。
@@ -236,6 +247,10 @@ pub struct GeneralConfig {
     /// 双拼方案下同时接受全拼（同一段输入里两种打法也能混用）。缺省关：只用选定的双拼方案。
     /// 开着时家里有人打双拼、有人打全拼可以共用一份设置。
     pub shuangpin_full_pinyin: bool,
+
+    /// 双拼方案下始终允许简拼（#1324）：即使输入能完整解成双拼，也让单键声母/零声母简拼与完整双拼混合切分并参与排序。
+    /// 缺省关，仅在双拼断尾或首音节无法配对时回退简拼。
+    pub shuangpin_abbreviation: bool,
 
     /// 一段拼音分几次选完时，先选的词留在输入框里、整段选完才一起上屏，退格先撤回选择。缺省开；关掉是选了就上屏。
     pub hold_selections: bool,
@@ -315,12 +330,14 @@ impl Default for GeneralConfig {
             page_keys: PAGE_KEY_OPTIONS[0].to_owned(),
             appearance: Some(Appearance::default()),
             theme: DEFAULT_THEME.to_owned(),
+            calendar_shortcuts: true,
             calendar_shortcuts_first: false,
             u_mode_stroke_hint: true,
             v_mode_clipboard_cb: false,
             layout: LayoutMode::default(),
             horizontal_grid: false,
             grid_page_keys: false,
+            grid_page_keys_by_row: false,
             vertical_reverse_above: false,
             renderer: CandidateRenderer::default(),
             font: String::new(),
@@ -352,6 +369,7 @@ impl Default for GeneralConfig {
             pair_punctuation: !cfg!(target_os = "macos"),
             english_pair_punctuation: false,
             half_width_symbols: String::new(),
+            half_width_period_after_digit: true,
             punct_commits: false,
             aux_code_mode: "trigger".to_owned(),
             aux_code_key: qingjian_core::DEFAULT_AUX_CODE_KEY.to_string(),
@@ -363,6 +381,7 @@ impl Default for GeneralConfig {
             shuangpin_raw_preedit: false,
             shuangpin_raw_window: false,
             shuangpin_full_pinyin: false,
+            shuangpin_abbreviation: false,
             hold_selections: true,
             key_hint: KeyHintMode::default(),
             key_hint_opacity: DEFAULT_KEY_HINT_OPACITY,

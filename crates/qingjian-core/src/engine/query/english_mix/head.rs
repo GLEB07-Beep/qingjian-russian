@@ -2,11 +2,14 @@
 
 use std::time::{Duration, Instant};
 
-use crate::engine::query::english_mix::{english_log_prob, plain_abbreviation_penalty};
+use crate::engine::query::english_mix::{
+    english_log_prob, is_two_letter_acronym, personal_english_bonus, plain_partial_omission_penalty,
+};
 use crate::engine::{
     ENGLISH_SWITCH_PENALTY, Learner, MIN_COMPLETION_LETTERS, MIN_ENGLISH_TAIL_HEAD_LETTERS,
     MIN_ENGLISH_TAIL_LETTERS, MIN_PINYIN_LIKE_TAIL_LETTERS,
 };
+use crate::english::adapt_mixed_case;
 use crate::sentence::Conversion;
 use crate::{
     Candidate, CandidateKind, CandidateList, Engine, Query, Segmentation, Timings, correction,
@@ -26,7 +29,10 @@ pub(crate) struct EnglishHead {
     /// 整段字母也能读成拼音：两种读法要比分（[`Engine::mixed_head_beats_plain`]）。
     pub competes: bool,
 
-    /// 这个英文词的 log 概率（按词表词频估），比分用。
+    /// 个人英文词表里的使用次数加成（nat），比分时叠在 `log_prob` 上。
+    pub(in crate::engine) personal_bonus: f64,
+
+    /// 这个英文词的静态 log 概率（按随包词表词频估），比分用。
     pub log_prob: f64,
 }
 
@@ -59,11 +65,8 @@ impl Engine {
         {
             return None;
         }
-        let (competes, unlikely) = if let Some(layout) = shuangpin {
-            let full_decoded = layout.decode_fuzzy(scope, &self.fuzzy);
-            let full_complete = full_decoded.is_complete() && !full_decoded.pinyin().is_empty();
-            let mixed_complete = self.shuangpin_full_pinyin && self.is_fully_segmentable(scope);
-            let complete = full_complete || mixed_complete;
+        let (competes, unlikely) = if shuangpin.is_some() {
+            let complete = self.shuangpin_mixed_is_complete(scope);
             (complete, !complete)
         } else {
             let full = self.segment(scope).ok();
@@ -95,9 +98,11 @@ impl Engine {
                 }
                 let words = lists.iter().find(|words| words.get(head).is_some())?;
                 let word = words.get(head)?;
-                let acronym = word.bytes().any(|b| b.is_ascii_uppercase());
                 let known = personal.is_some_and(|words| words.get(head).is_some());
-                if head_len == MIN_ENGLISH_TAIL_LETTERS && !acronym && !known {
+                if head_len == MIN_ENGLISH_TAIL_LETTERS
+                    && !is_two_letter_acronym(head, Some(word))
+                    && !known
+                {
                     return None;
                 }
                 if shuangpin.is_some()
@@ -108,7 +113,10 @@ impl Engine {
                     return None;
                 }
                 let head_is_pinyin = match shuangpin {
-                    Some(layout) => layout.decode_fuzzy(head, &self.fuzzy).is_complete(),
+                    Some(layout) => {
+                        layout.decode_fuzzy(head, &self.fuzzy).is_complete()
+                            || (self.shuangpin_full_pinyin && parser::is_fully_segmentable(head))
+                    }
                     None => parser::is_fully_segmentable(head),
                 };
                 // 开头本身能读成拼音的不切（`changju` 的 chang、`sizeyunsuan` 的 size、`qingjiansurufa` 的 qingjian）：
@@ -117,31 +125,30 @@ impl Engine {
                     return None;
                 }
                 let tail = &scope[head_len..];
-                let tail_valid = match shuangpin {
-                    Some(layout) => {
-                        let decoded = layout.decode_fuzzy(tail, &self.fuzzy);
-                        (decoded.is_complete() && !decoded.pinyin().is_empty())
-                            || (self.shuangpin_full_pinyin && self.is_fully_segmentable(tail))
-                    }
-                    None => self.is_fully_segmentable(tail),
+                let tail_valid = if shuangpin.is_some() {
+                    self.shuangpin_mixed_is_complete(tail)
+                } else {
+                    self.is_fully_segmentable(tail)
                 };
                 if !tail_valid {
                     return None;
                 }
+                let bundled_freq = self
+                    .english
+                    .as_ref()
+                    .and_then(|words| words.frequency(head));
+                let personal_uses = personal.and_then(|words| words.frequency(head));
                 Some(EnglishHead {
                     head_len,
                     word: word.to_owned(),
                     competes,
-                    log_prob: english_log_prob(
-                        self.english
-                            .as_ref()
-                            .and_then(|words| words.frequency(head)),
-                    ),
+                    personal_bonus: personal_english_bonus(personal_uses),
+                    log_prob: english_log_prob(bundled_freq),
                 })
             })
     }
 
-    /// 整段也能读成拼音时，「英文头 + 拼音尾」与整段按拼音读比分（对称于 [`Self::mixed_beats_plain`]）。
+    /// 整段也能读成拼音时，「英文头 + 拼音尾」与整段按拼音读比分（对称于 [`Self::compare_mixed_tail`]）。
     pub(in crate::engine::query) fn mixed_head_beats_plain(
         &self,
         scope: &str,
@@ -154,9 +161,12 @@ impl Engine {
             return false;
         }
         let convert_from = |segmentations: &[Segmentation], whole: bool| {
-            let best = self.sentence_segmentation(segmentations, true)?;
-            let abbr_penalty = plain_abbreviation_penalty(best, head.head_len);
-            let conversion = self.convert_sentence_guarded(best, true, whole)?;
+            let (best, conversion) = self.best_static_conversion(segmentations, whole)?;
+            let abbr_penalty = if self.shuangpin.is_none() {
+                plain_partial_omission_penalty(best, None)
+            } else {
+                0.0
+            };
             Some((conversion, abbr_penalty))
         };
         let Some(tail_segmentations) = self.segment_for_english_tail(&scope[head.head_len..])
@@ -173,7 +183,8 @@ impl Engine {
             return false;
         }
         let comparable = |c: &Conversion| c.static_score - c.penalty;
-        let mixed = head.log_prob + comparable(&tail) - ENGLISH_SWITCH_PENALTY;
+        let mixed =
+            head.log_prob + head.personal_bonus + comparable(&tail) - ENGLISH_SWITCH_PENALTY;
         let plain_score = comparable(&plain) - abbr_penalty;
         tracing::debug!(
             word = %head.word,
@@ -198,16 +209,26 @@ impl Engine {
             return None;
         }
         let typed_head = &self.composition.scope()[..head.head_len];
+        let word = if self.shuangpin.is_none() && self.composition.has_shifted() {
+            let typed_scope = self.composition.typed_scope();
+            typed_scope.get(..head.head_len).map_or_else(
+                || head.word.clone(),
+                |raw| adapt_mixed_case(&head.word, raw),
+            )
+        } else {
+            head.word.clone()
+        };
         let mut syllables = Vec::with_capacity(1 + conversion.syllables.len());
         syllables.push(typed_head.to_owned());
         syllables.extend(conversion.syllables);
         Some(Candidate {
-            text: format!("{}{}", head.word, conversion.text),
+            text: format!("{}{}", word, conversion.text),
             kind: CandidateKind::Sentence,
             syllables,
             reading: None,
             translation: None,
             aux_code: None,
+            comment: None,
         })
     }
 
@@ -251,18 +272,28 @@ impl Engine {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             });
         }
         // 附带英文头本身：选它只吃掉英文头，剩余拼音留在缓冲区继续组句
-        if !items.iter().any(|item| item.text == head.word) {
-            items.push(self.english_candidate(&head.word));
+        let display_head = if self.shuangpin.is_none() && self.composition.has_shifted() {
+            let typed_scope = self.composition.typed_scope();
+            typed_scope.get(..head.head_len).map_or_else(
+                || head.word.clone(),
+                |raw| adapt_mixed_case(&head.word, raw),
+            )
+        } else {
+            head.word.clone()
+        };
+        if !items.iter().any(|item| item.text == display_head) {
+            items.push(self.english_candidate(&display_head));
         }
         self.insert_shortcuts(&mut items, keys);
         self.insert_emoji(&mut items);
         self.insert_keyword_shortcuts(&mut items);
         let rank = rank_start.elapsed();
 
-        let tail_display = if let Some(decoded) = self.decode(tail_keys) {
+        let tail_display = if let Some(decoded) = self.best_decoded(tail_keys) {
             decoded.marked()
         } else {
             tail_best.spelled()

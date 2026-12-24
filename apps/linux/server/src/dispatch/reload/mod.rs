@@ -2,6 +2,7 @@
 
 mod apply;
 mod cloud;
+mod model;
 mod prepared;
 mod state;
 mod task;
@@ -47,6 +48,8 @@ impl Router {
             applied_config: config.clone(),
             scheme_files: Vec::new(),
             last_mtime: mtime(&config_path),
+            phrases_mtime: mtime(&qingjian_platform::phrases_path(&config_path)),
+            chinese_gloss_mtime: mtime(&qingjian_platform::chinese_gloss_path(&config_path)),
             config_path,
             last_check: Instant::now(),
             root,
@@ -62,7 +65,15 @@ impl Router {
         reload.dictionary_files = reload.dict_snapshot();
         reload.glossary_files = reload.glossary_snapshot();
         reload.scheme_files = reload.scheme_snapshot();
-        reload.model_files = reload.model_snapshot().1;
+        let model_dirs = reload.model_dirs();
+        let model_files = model_dirs.stamp(&config.model);
+        reload.model_files = model_files.clone();
+        if self.model_dirs.is_empty() {
+            self.model_dirs = model_dirs;
+            self.applied_model = config.model.clone();
+            self.applied_model_stamp = model_files;
+            self.apply_choice_tier();
+        }
         self.reload = Some(reload);
     }
 
@@ -79,6 +90,7 @@ impl Router {
                     self.reload_task = None;
                     if let Some(reload) = &mut self.reload {
                         reload.last_check = Instant::now();
+                        self.engine.refresh_learning();
                     }
                     tracing::warn!(
                         "configuration reload worker stopped, keeping previous configuration"
@@ -94,6 +106,7 @@ impl Router {
             return;
         }
         reload.last_check = Instant::now();
+        self.engine.refresh_learning();
         match ReloadTask::spawn(
             reload.clone(),
             self.scheme_slot.clone(),

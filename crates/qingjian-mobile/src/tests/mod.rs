@@ -8,10 +8,13 @@ mod ffi;
 mod interaction;
 mod layout;
 mod options;
+mod overlays;
 mod panel;
 mod render;
 mod session;
 mod strip;
+mod symbol_prefs;
+mod top_bar;
 mod typing;
 
 use bamboo_slip::{TouchEvent, TouchPhase};

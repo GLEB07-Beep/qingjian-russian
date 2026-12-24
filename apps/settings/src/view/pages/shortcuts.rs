@@ -7,7 +7,7 @@ use bamboo_slip::{
     section_title,
 };
 use qingjian_core::ModeKeys;
-use qingjian_platform::{HighlightKeys, KeyCombo, PAGE_KEY_OPTIONS, QuickSelectKeys};
+use qingjian_platform::{HighlightKeys, KeyCombo, PAGE_KEY_OPTIONS};
 
 use crate::i18n::{tr, tr_args};
 use crate::message::Message;
@@ -66,11 +66,20 @@ pub fn shortcuts(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Rende
         toggle_info(
             ui,
             page,
+            tr("shortcuts.calendar_shortcuts"),
+            Some(tr("shortcuts.calendar_shortcuts_info")),
+            ("general", "calendar_shortcuts"),
+            config.general.calendar_shortcuts,
+            false,
+        )?,
+        toggle_info(
+            ui,
+            page,
             tr("shortcuts.calendar_first"),
             Some(tr("shortcuts.calendar_first_info")),
             ("general", "calendar_shortcuts_first"),
             config.general.calendar_shortcuts_first,
-            false,
+            !config.general.calendar_shortcuts,
         )?,
     ]);
     if Feature::VClipboardArg.here() {
@@ -239,11 +248,13 @@ pub fn shortcuts(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Rende
         )?));
     }
     let second_enabled = config.shortcut.select_second.is_some();
-    let second_default = if config.shortcut.select_third == Some(QuickSelectKeys::SECOND_DEFAULT) {
-        ","
-    } else {
-        ";"
-    };
+    let second_default = [";", ",", "\\"]
+        .into_iter()
+        .find(|s| {
+            let c = s.chars().next();
+            config.shortcut.select_third != c && config.shortcut.separator != c
+        })
+        .unwrap_or(";");
     let second_switch = switch(page, second_enabled).build(
         ui,
         theme,
@@ -273,11 +284,13 @@ pub fn shortcuts(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Rende
     });
 
     let third_enabled = config.shortcut.select_third.is_some();
-    let third_default = if config.shortcut.select_second == Some(QuickSelectKeys::THIRD_DEFAULT) {
-        ","
-    } else {
-        "'"
-    };
+    let third_default = ["'", ",", "\\"]
+        .into_iter()
+        .find(|s| {
+            let c = s.chars().next();
+            config.shortcut.select_second != c && config.shortcut.separator != c
+        })
+        .unwrap_or("'");
     let third_switch = switch(page, third_enabled).build(
         ui,
         theme,
@@ -304,6 +317,40 @@ pub fn shortcuts(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Rende
         })?
     } else {
         Branch::leaf(third_head)
+    });
+
+    let separator_enabled = config.shortcut.separator.is_some();
+    let separator_default = ["'", "\\", "`"]
+        .into_iter()
+        .find(|s| {
+            let c = s.chars().next();
+            config.shortcut.select_second != c && config.shortcut.select_third != c
+        })
+        .unwrap_or("'");
+    let separator_switch = switch(page, separator_enabled).build(
+        ui,
+        theme,
+        "separator-key",
+        Message::set(
+            "shortcut",
+            "separator",
+            if separator_enabled {
+                ""
+            } else {
+                separator_default
+            },
+        ),
+    )?;
+    let separator_head = SettingRow::new(tr("shortcuts.separator"))
+        .info(tr("shortcuts.separator_info"))
+        .control(separator_switch)
+        .build(ui, theme)?;
+    rows.push(if separator_enabled {
+        branch(ui, page, "separator-key", separator_head, |ui| {
+            Ok(vec![recorder(ui, page, Shortcut::Separator, None, false)?])
+        })?
+    } else {
+        Branch::leaf(separator_head)
     });
     out.push(section_title(
         ui,
@@ -482,18 +529,29 @@ fn mode_key(
     key: &'static str,
     current: char,
 ) -> Result<NodeId, RenderError> {
-    let labels: Vec<String> = ModeKeys::CANDIDATES.iter().map(char::to_string).collect();
+    let mut labels: Vec<String> = Vec::with_capacity(1 + ModeKeys::CANDIDATES.len());
+    labels.push(tr("shortcuts.mode_off").to_owned());
+    labels.extend(ModeKeys::CANDIDATES.iter().map(char::to_string));
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let selected = ModeKeys::CANDIDATES
-        .iter()
-        .position(|letter| *letter == current)
-        .unwrap_or(0);
+    let selected = if current == ModeKeys::DISABLED {
+        0
+    } else {
+        ModeKeys::CANDIDATES
+            .iter()
+            .position(|letter| *letter == current)
+            .map_or(0, |index| index + 1)
+    };
     let local = match key {
         "expression" => "mode-key-expression",
         _ => "mode-key-lookup",
     };
     pick(ui, page, local, (&labels, selected), false, move |index| {
-        Message::ModeKey(key, ModeKeys::CANDIDATES[index])
+        let letter = if index == 0 {
+            ModeKeys::DISABLED
+        } else {
+            ModeKeys::CANDIDATES[index - 1]
+        };
+        Message::ModeKey(key, letter)
     })
 }
 

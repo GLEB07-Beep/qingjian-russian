@@ -130,11 +130,13 @@ internal fun RustKeyboardView.applySettingsToHandle(h: Long, current: Settings, 
         current.flickDeleteByCharChinese,
         current.flickDeleteByCharEnglish,
     )
+    Native.mobileSetFlickDownEdit(h, current.flickDownEdit)
     Native.mobileSetLayoutPrefs(
         h,
-        current.arrangement == Settings.Arrangement.LEFT_THUMB,
+        current.arrangement.ordinal,
         current.longPressUpper,
     )
+    Native.mobileSetShowPeriodKey(h, current.showPeriodKey)
     Native.mobileSetLanguage(
         h,
         current.language ?: "CHINESE",
@@ -147,6 +149,12 @@ internal fun RustKeyboardView.applySettingsToHandle(h: Long, current: Settings, 
     Native.mobileSetCodeHighlight(h, current.codeHighlight)
     Native.mobileSetTraditional(h, current.traditional)
     Native.mobileSetToolbar(h, ToolbarTool.format(current.toolbar))
+    Native.mobileSetSymbolPrefs(
+        h,
+        current.nineKeyPunct,
+        current.commonSymbols,
+        current.pinCommonSymbols,
+    )
     Native.mobileSetQuickToggles(
         h,
         current.haptic,
@@ -286,28 +294,8 @@ internal fun RustKeyboardView.drainCommands(): Boolean {
                 val hide = encoded[4] == '1'
                 voiceActions?.onFinish(act = act, hide = hide)
             }
-            encoded.startsWith("EP:") -> {
-                val body = encoded.substring(3)
-                val sep = body.indexOf(':')
-                if (sep >= 0) {
-                    val idx = body.substring(0, sep).toIntOrNull()
-                    val group = body.substring(sep + 1)
-                    host.onEditPhrase(idx, group)
-                }
-            }
-            encoded.startsWith("EC:") -> {
-                val body = encoded.substring(3)
-                val sep = body.indexOf(':')
-                if (sep > 0) {
-                    val idx = body.substring(0, sep).toIntOrNull()
-                    if (idx != null) {
-                        host.onEditClip(idx, body.substring(sep + 1))
-                    }
-                }
-            }
             encoded.startsWith("CI:") -> host.onCommitImage(encoded.substring(3))
             encoded.startsWith("SI:") -> host.onSaveImage(encoded.substring(3))
-            encoded.startsWith("PI:") -> host.onPreviewImage(encoded.substring(3))
             encoded.startsWith("CP:") -> {
                 val body = encoded.substring(3)
                 val sep = body.indexOf(':')
@@ -330,7 +318,9 @@ internal fun RustKeyboardView.drainCommands(): Boolean {
                     host.onDeleteBackward(1)
                 }
             }
-            encoded.startsWith("NT:") -> host.onShowNotice(encoded.substring(3))
+            // 提示条由 Rust 画在候选条上
+            encoded.startsWith("NT:") -> Unit
+            encoded.startsWith("NA:") -> host.onNoticeAction(encoded.substring(3))
             encoded == "PB" -> host.onPrepareBackspace()
             encoded == "DL" -> host.onDeleteLine()
             encoded == "DW" -> host.onDeleteWord()
@@ -340,6 +330,18 @@ internal fun RustKeyboardView.drainCommands(): Boolean {
             }
             encoded == "DE" -> host.onEndDeleteDrag()
             encoded == "TG" -> host.onToggleGameKeyboard()
+            encoded.startsWith("TH:") -> {
+                val heightDp = encoded.substring(3).toFloatOrNull()?.coerceAtLeast(0f) ?: 0f
+                applyExtraTopHeight(heightDp)
+            }
+            encoded.startsWith("TR:") -> {
+                val parts = encoded.substring(3).split('\t', limit = 4)
+                val seq = parts.getOrNull(0)?.toLongOrNull()
+                if (seq != null && parts.size == 4) {
+                    host.onTranslateRequest(seq, parts[1], parts[2], parts[3])
+                }
+            }
+            encoded == "TC" -> host.onTranslateCancel()
         }
     }
     return committed

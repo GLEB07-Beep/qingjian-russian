@@ -1,5 +1,6 @@
 //! 数字缺席、直输、英文候选与小键盘的实际上屏结果。
 use super::support::{compose, key, router};
+use crate::dispatch::Router;
 use qingjian_platform::protocol::{KeyModifiers, KeyOutcome};
 
 #[test]
@@ -228,4 +229,79 @@ fn quick_select_keys_commit_second_and_third_and_respect_conflicts() {
     compose(&mut r, "qq", normal);
     let (outcome, commit, _) = key(&mut r, 0xDE, Some('\''), normal);
     assert_eq!((outcome, commit), (KeyOutcome::Consumed, None));
+}
+
+#[test]
+fn configurable_separator_key_maps_to_core_separator_and_can_be_disabled() {
+    let mut r = router(5);
+    let normal = KeyModifiers::default();
+
+    // 分词键改成 `\`：按 `\` 推入 Core 隔音符 `'`；`'` 不再分词，当标点先上屏候选
+    r.config.separator_key = Some('\\');
+    compose(&mut r, "ni", normal);
+    let (outcome, commit, _) = key(&mut r, 0xDC, Some('\\'), normal);
+    assert_eq!((outcome, commit), (KeyOutcome::Consumed, None));
+    assert_eq!(r.engine.composition().text(), "ni'");
+    key(&mut r, 0x1B, None, normal);
+    compose(&mut r, "ni", normal);
+    let (outcome, commit, _) = key(&mut r, 0xDE, Some('\''), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert!(commit.is_some());
+    assert!(r.engine.composition().is_empty());
+
+    // 关掉分词键（标点上屏保持缺省）：`'` 同样不进缓冲区
+    r.config.separator_key = None;
+    compose(&mut r, "ni", normal);
+    let (outcome, commit, _) = key(&mut r, 0xDE, Some('\''), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert!(commit.is_some());
+    assert!(r.engine.composition().is_empty());
+
+    // 问字模式里的 `'` 是问题的一部分，不管分词键怎么配都进缓冲区
+    compose(&mut r, "umu", normal);
+    assert!(r.engine.question_mode());
+    let (outcome, commit, _) = key(&mut r, 0xDE, Some('\''), normal);
+    assert_eq!((outcome, commit), (KeyOutcome::Consumed, None));
+    assert_eq!(r.engine.composition().text(), "umu'");
+}
+/// 数字后的 `.` 只在光标前确实是数字时保持半角：隔了空格、回车或挪了光标就是句号，退格后看剩下的。
+#[test]
+fn period_after_digit_needs_the_digit_right_before_the_caret() {
+    let normal = KeyModifiers::default();
+    let digit = |router: &mut Router, c: char| key(router, c as u32, Some(c), normal);
+    let period = |router: &mut Router| key(router, 0xBE, Some('.'), normal);
+    let mut router = router(5);
+    digit(&mut router, '3');
+    assert_eq!(period(&mut router).0, KeyOutcome::Passthrough);
+    for (code, character) in [
+        (0x20, Some(' ')),
+        (0x0D, None),
+        (0x09, None),
+        (0x25, None),
+        (0x24, None),
+    ] {
+        digit(&mut router, '3');
+        assert_eq!(
+            key(&mut router, code, character, normal).0,
+            KeyOutcome::Passthrough
+        );
+        assert_eq!(period(&mut router).1.as_deref(), Some("。"), "{code:#x}");
+    }
+    digit(&mut router, '3');
+    digit(&mut router, '5');
+    key(&mut router, 0x08, None, normal);
+    assert_eq!(period(&mut router).0, KeyOutcome::Passthrough);
+}
+/// 关了 `[general] half_width_period_after_digit`（#1022）：主键盘的点在数字后也出句号，小键盘的点仍是半角。
+#[test]
+fn period_after_digit_is_full_width_when_switched_off() {
+    let normal = KeyModifiers::default();
+    let mut router = router(5);
+    router.engine.set_half_width_period_after_digit(false);
+    key(&mut router, 0x33, Some('3'), normal);
+    let result = key(&mut router, 0xBE, Some('.'), normal);
+    assert_eq!(result.1.as_deref(), Some("。"));
+    key(&mut router, 0x33, Some('3'), normal);
+    let result = key(&mut router, 0x6E, Some('.'), normal);
+    assert_eq!(result.0, KeyOutcome::Passthrough);
 }

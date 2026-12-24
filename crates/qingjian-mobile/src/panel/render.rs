@@ -7,6 +7,7 @@ use super::{
     toolbar_card_rect, toolbar_middle_range,
 };
 use crate::layout::{KeyboardLayout, KeyboardMode};
+use crate::overlays::ImageCache;
 use crate::panel::catalog::draw::draw_catalog_panel;
 use crate::panel::catalog::geometry::catalog_geometry;
 use crate::panel::catalog::hit::hit_catalog_panel;
@@ -53,11 +54,12 @@ pub fn draw_idle_toolbar(
 ) {
     let scale = layout.scale;
     let w = layout.width_px as f32;
+    let strip_top = layout.strip_top_px();
     let strip_h = layout.strip_height_px;
-    let cy = strip_h * 0.5;
+    let cy = strip_top + strip_h * 0.5;
 
     // 铺与键盘一致的底板色，使工具栏卡片浮起并产生层次
-    canvas.fill_rect(0.0, 0.0, w, strip_h, palette.board);
+    canvas.fill_rect(0.0, strip_top, w, strip_h, palette.board);
 
     let (cx0, cy0, cw, ch) = toolbar_card_rect(layout);
     let radius = palette.panel_radius_pt * scale;
@@ -72,7 +74,13 @@ pub fn draw_idle_toolbar(
 
     // 中间可横滑工具图标（26dp，严格裁切在两道竖线之间；展示系统自动填充 / 验证码浮条时让位）
     if !tools_replaced {
-        canvas.push_clip(mid_left, 0.0, (mid_right - mid_left).max(1.0), strip_h, 0.0);
+        canvas.push_clip(
+            mid_left,
+            strip_top,
+            (mid_right - mid_left).max(1.0),
+            strip_h,
+            0.0,
+        );
         for btn in &buttons {
             if !matches!(
                 btn.action,
@@ -114,29 +122,29 @@ pub fn draw_idle_toolbar(
     );
 }
 
-/// 在组句态候选条右端绘制「展开候选网格」按钮。
+/// 候选条右端的按钮：组句时是「展开候选」（⌄），
+/// 联想、补全、联系人号码、撤销这些不在组句时出的候选是「关闭候选」（✕）。
 pub fn draw_expand_button(
     canvas: &mut Canvas,
     _painter: &mut TextPainter,
     layout: &KeyboardLayout,
     palette: &MobilePalette,
     candidates_top_px: f32,
+    composing: bool,
 ) {
     let (x, y, w, h) = expand_button_rect(layout);
     let scale = layout.scale;
     let div_w = (0.7 * scale).max(1.0);
     canvas.fill_rect(x, y, w, (h - div_w).max(1.0), palette.strip_bg);
-    let cy = (candidates_top_px + h) * 0.5;
+    let cy = (candidates_top_px + y + h) * 0.5;
     let line_h = 24.0 * scale;
     canvas.fill_rect(x, cy - line_h * 0.5, div_w, line_h, palette.faint);
-    draw_panel_icon(
-        canvas,
-        PanelIcon::Expand,
-        x + w * 0.5,
-        cy,
-        24.0 * scale,
-        palette.text,
-    );
+    let icon = if composing {
+        PanelIcon::Expand
+    } else {
+        PanelIcon::Close
+    };
+    draw_panel_icon(canvas, icon, x + w * 0.5, cy, 24.0 * scale, palette.text);
 }
 
 /// 绘制覆盖面板（候选展开网格 / 布局选择 / 符号与表情 / 编辑板 / 功能面板 / 定制工具栏 / 剪贴板 / 拆词 / 语音），并返回最新可滚动上限。
@@ -144,10 +152,12 @@ pub fn draw_expand_button(
 pub fn draw_active_panel(
     canvas: &mut Canvas,
     painter: &mut TextPainter,
+    image_cache: &mut ImageCache,
     layout: &KeyboardLayout,
     palette: &MobilePalette,
     panel: &ActivePanel,
     preedit: &str,
+    preedit_pinned: (usize, usize),
     candidates: &[DisplayCandidate],
     single_chars: bool,
     current_mode: KeyboardMode,
@@ -162,8 +172,9 @@ pub fn draw_active_panel(
     text_scale: f32,
 ) -> f32 {
     let w = layout.width_px as f32;
+    let top = layout.strip_top_px();
     let h = layout.height_px as f32;
-    canvas.fill_rect(0.0, 0.0, w, h, palette.board);
+    canvas.fill_rect(0.0, top, w, (h - top).max(0.0), palette.board);
 
     match panel {
         ActivePanel::None => 0.0,
@@ -173,6 +184,7 @@ pub fn draw_active_panel(
             layout,
             palette,
             preedit,
+            preedit_pinned,
             candidates,
             single_chars,
             *scroll_y,
@@ -237,6 +249,7 @@ pub fn draw_active_panel(
         } => draw_clipboard_panel(
             canvas,
             painter,
+            image_cache,
             layout,
             palette,
             clipboard,
@@ -287,7 +300,7 @@ pub fn panel_body_contains(layout: &KeyboardLayout, panel: &ActivePanel, px: f32
     let scale = layout.scale;
     let w = layout.width_px as f32;
     let h = layout.height_px as f32;
-    let top = layout.strip_height_px;
+    let top = layout.strip_bottom_px();
     match panel {
         ActivePanel::CandidateGrid { .. } => {
             let side_w = CANDIDATE_SIDE_PT * scale;
@@ -322,7 +335,7 @@ pub fn compute_panel_max_scroll(
     let scale = layout.scale;
     let w = layout.width_px as f32;
     let h = layout.height_px as f32;
-    let top = layout.strip_height_px;
+    let top = layout.strip_bottom_px();
     let body_h = (h - top).max(1.0);
     match panel {
         ActivePanel::CandidateGrid { .. } => {

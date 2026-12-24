@@ -28,7 +28,7 @@ On Windows and Linux, the Chinese / English switch can also be a tap of `Ctrl` o
 |---|---|---|---|
 | Commit the highlighted candidate (changeable in Settings on Windows and Linux) | `Space` | `Space` | `Space` |
 | Commit candidate N on this page | `1` to `9` | `1` to `9` | `1` to `9` |
-| Commit with the mouse | Click a candidate; click the gloss to its right to commit that gloss | Same | Click a candidate |
+| Commit with the mouse | Click a candidate; click its gloss to commit that gloss | Same | Click a candidate |
 | Commit the letters as typed (changeable in Settings on Windows and Linux) | `Enter` | `Enter` | `Enter` |
 | Delete the letter before the cursor (when picking in steps, undo the last pick first) | `Backspace` | `Backspace` | `Backspace` |
 | Delete the letter after the cursor | `Delete` | — | `Delete` |
@@ -37,7 +37,7 @@ On Windows and Linux, the Chinese / English switch can also be a tap of `Ctrl` o
 | Clear | `Esc` | `Esc` | `Esc` |
 | List only single characters (press again to go back; normal candidates return after you commit; can be changed or turned off in Settings) | — | `Ctrl + D` | — |
 | Next word: keep the first word of the top sentence and list choices for the next word (can be changed or turned off in Settings) | `⌃ + V` | `Ctrl + V` | — |
-| Pick one character: commit the first character of the highlighted candidate (`Shift` for the last one); the whole word's pinyin ends there (off by default, set the combo in Settings) | — | the combo set in Settings | — |
+| Pick one character: commit the first character of the highlighted candidate (`Shift` for the last one); the whole word's pinyin ends there (off by default, set the combo in Settings) | — | the combo set in Settings | the combo set in Settings |
 | Move the highlight (pages automatically at the edge) | `↑` / `↓` | `↑` / `↓` | `↑` / `↓` |
 | Page | `[` `]`, `PageUp` / `PageDown`, `⇧ + Tab` (previous page); click the arrows beside the page number | `[` `]`, `PageUp` / `PageDown`, `Shift + Tab` (previous page); click the arrows beside the page number, or scroll the mouse wheel over the candidates | `[` `]`, `PageUp` / `PageDown`, `Shift + Tab` (previous page) |
 | Accept the AI sentence completion (next page if there is none) | `Tab` | `Tab` | `Tab` |
@@ -49,6 +49,7 @@ On Windows and Linux, the Chinese / English switch can also be a tap of `Ctrl` o
 | Enter auxiliary code | `;` (`Ctrl` + `;` works too) | `;` (`Ctrl` + `;` works too) | — |
 | Expand to several rows in horizontal layout (enable in Settings) | `↑` / `↓` | `↑` / `↓` | — |
 | Expand to several rows with paging keys in horizontal layout (enable in Settings) | Paging keys | Paging keys | — |
+| Step one row at a time with paging keys when expanded (enable in Settings; turns a screen by default) | Paging keys | Paging keys | — |
 
 On Linux, when `page_keys = "-="`, `+` (`Shift + =`) also pages to the next page; `_` still does not.
 
@@ -126,4 +127,4 @@ All of these require AI services to be turned on first; see [AI services](../clo
 | `u` + hexadecimal | The character with that code point |
 | `u` + pinyin | Ask about a character (requires AI services) |
 
-These are the same on all three platforms; details in [Dates, calculations and special characters](../input/shortcuts.md). With double pinyin and mixed input, `v` and `u` become `Shift + V` and `Shift + U`.
+These are the same on all three platforms; details in [Dates, calculations and special characters](../input/shortcuts.md). With double pinyin and mixed input, `v` and `u` become `Shift + V` and `Shift + U`; either prefix can be turned off in 设置 → 快捷键 (Settings → Shortcuts). The calendar shortcuts are not used with double pinyin or Zhuyin and can be turned off too.

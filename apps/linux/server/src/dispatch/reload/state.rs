@@ -8,10 +8,12 @@ use qingjian_dictionary::Dictionary;
 use qingjian_platform::code_tables::AuxCodeSources;
 use qingjian_platform::{
     Config, DictionariesConfig, LocalModelConfig, ModelFilesStamp, UserDirs, code_schemes,
-    extra_dictionaries, model_dir_stamp,
+    extra_dictionaries,
 };
 use qingjian_predict::PredictConfig;
 use qingjian_translate::DOWNLOADED_DIR;
+
+use crate::dispatch::ModelDirs;
 
 /// 热加载状态。
 #[derive(Clone)]
@@ -30,6 +32,12 @@ pub(crate) struct ConfigReload {
 
     /// 上次看到的 mtime。
     pub(super) last_mtime: Option<SystemTime>,
+
+    /// 上次看到的 `custom-phrases.tsv` mtime。
+    pub(super) phrases_mtime: Option<SystemTime>,
+
+    /// 上次看到的 `chinese-gloss.tsv` mtime。
+    pub(super) chinese_gloss_mtime: Option<SystemTime>,
 
     /// 随包数据根目录（释义表、随包领域词库在它下面）。
     pub(super) root: PathBuf,
@@ -107,20 +115,22 @@ impl ConfigReload {
         extra_dictionaries::snapshot(&self.user.downloads().join(DOWNLOADED_DIR))
     }
 
-    /// 本地模型路径与目录文件快照。
-    pub(super) fn model_snapshot(&self) -> (Option<PathBuf>, ModelFilesStamp) {
-        let path = crate::dispatch::find_model(Some(&self.user.models()), &self.root);
-        let stamp = path.as_deref().map(model_dir_stamp).unwrap_or_default();
-        (path, stamp)
+    /// 本地模型的下载目录与随包根目录。
+    pub(super) fn model_dirs(&self) -> ModelDirs {
+        ModelDirs {
+            downloaded: Some(self.user.models()),
+            bundled_root: self.root.clone(),
+        }
     }
 
     /// 按已应用的 `[dictionaries]` 装配附加词库，目录与启动装配同款。
     pub(super) fn load_dictionaries(&self) -> Vec<Dictionary> {
-        let user_dicts = self.user.extra_dict_dirs();
-        let user_dicts: Vec<&std::path::Path> = user_dicts.iter().map(PathBuf::as_path).collect();
+        let custom_dir = self.user.custom_dicts();
+        let download_dir = self.user.downloaded_dicts();
         let dictionaries = extra_dictionaries::load(
             Some(&self.root.join("data/generated/dicts")),
-            &user_dicts,
+            &[custom_dir.as_path()],
+            &[download_dir.as_path()],
             &self.applied_dictionaries,
         );
         tracing::info!(count = dictionaries.len(), "附加词库已热重装");

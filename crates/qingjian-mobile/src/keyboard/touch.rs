@@ -6,7 +6,6 @@ use crate::gesture::{ActiveChoicePopup, ChoiceItem, ChoiceKind, GestureAction, T
 use crate::keyboard::MobileKeyboard;
 use crate::keyboard::min_tick;
 use crate::panel::{ActivePanel, PanelHit};
-use crate::session::ShellCommand;
 use crate::surface::measure_choice_widths;
 
 impl MobileKeyboard {
@@ -15,7 +14,12 @@ impl MobileKeyboard {
         if event.phase == TouchPhase::Down {
             self.fling = None;
         }
-        let mut outcome = if let Some(outcome) = self.handle_choice_popup_touch(event) {
+        let dismissed = self.dismiss_strip_overlay_on_down(event);
+        let mut outcome = if let Some(outcome) = self.handle_overlay_touch(event) {
+            outcome
+        } else if let Some(outcome) = self.handle_choice_popup_touch(event) {
+            outcome
+        } else if let Some(outcome) = self.handle_top_bar_touch(event) {
             outcome
         } else if self.panel.is_open() {
             self.handle_panel_touch(event)
@@ -32,6 +36,14 @@ impl MobileKeyboard {
                 self.session.pinyin_choices(),
                 self.session.is_composing(),
             );
+            if event.phase == TouchPhase::Down && self.layout.in_strip(event.y) {
+                self.strip_press_candidate = self.gesture.highlighted_candidate().and_then(|idx| {
+                    self.session
+                        .candidates()
+                        .get(idx)
+                        .map(|c| (event.id, idx, c.word.clone()))
+                });
+            }
             if matches!(event.phase, TouchPhase::Up | TouchPhase::Cancel)
                 && self.voice_hold_pointer == Some(event.id)
             {
@@ -43,6 +55,14 @@ impl MobileKeyboard {
                 let (changed, hold) = self.apply_action(action, &mut commands);
                 needs_render |= changed;
                 haptic_hold |= hold;
+            }
+            if matches!(event.phase, TouchPhase::Up | TouchPhase::Cancel)
+                && self
+                    .strip_press_candidate
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| *id == event.id)
+            {
+                self.strip_press_candidate = None;
             }
             if self.candidates_dirty {
                 self.ensure_candidate_slots();
@@ -58,7 +78,22 @@ impl MobileKeyboard {
                 ),
             }
         };
-        outcome.next_tick_ms = min_tick(outcome.next_tick_ms, self.fling_next_tick_ms());
+        if self.top_bar.is_open() {
+            let intercepted = self.intercept_top_bar_commands(&mut outcome.commands, event.time_ms);
+            outcome.needs_render |= intercepted;
+        }
+        outcome.needs_render |= dismissed;
+        outcome.needs_render |= self.reconcile_overlay_commands(&outcome.commands, event.time_ms);
+        outcome.next_tick_ms = min_tick(
+            outcome.next_tick_ms,
+            min_tick(
+                self.fling_next_tick_ms(),
+                min_tick(
+                    self.top_bar_next_tick_ms(event.time_ms),
+                    self.overlays_next_tick_ms(event.time_ms),
+                ),
+            ),
+        );
         if !self.quick_toggles.haptic {
             outcome.haptic = false;
             outcome.haptic_hold = false;
@@ -66,8 +101,35 @@ impl MobileKeyboard {
         outcome
     }
 
-    /// 定时回调（驱动退格长按连删、编辑板/符号面板连发、长按选择气泡与 Emoji 肤色气泡）。
+    /// 定时回调（驱动退格长按连删、编辑板/符号面板连发、长按选择气泡、Emoji 肤色气泡、快捷翻译防抖与共享浮层）。
     pub fn on_tick(&mut self, now_ms: u64) -> TouchOutcome {
+        let overlay_changed = self.tick_overlays(now_ms);
+        let mut outcome = self.tick_keyboard(now_ms);
+        outcome.needs_render |= overlay_changed;
+        outcome.needs_render |= self.reconcile_overlay_commands(&outcome.commands, now_ms);
+        outcome.next_tick_ms = min_tick(outcome.next_tick_ms, self.overlays_next_tick_ms(now_ms));
+        outcome
+    }
+
+    /// 键盘下一次需要定时回调的最短间隔。宿主同一时刻只留一个定时器，浮层在触摸之外要预约时也得把长按、连删等算进来。
+    pub(in crate::keyboard) fn pending_tick_ms(&self, now_ms: u64) -> Option<u64> {
+        [
+            self.gesture.next_tick_ms(now_ms),
+            self.panel_next_tick_ms(now_ms),
+            self.fling_next_tick_ms(),
+            self.top_bar_next_tick_ms(now_ms),
+            self.overlays_next_tick_ms(now_ms),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// 浮层以外的定时推进；浮层的重绘与预约由 [`Self::on_tick`] 统一并入，这里任何分支提前返回都不影响浮层动画。
+    fn tick_keyboard(&mut self, now_ms: u64) -> TouchOutcome {
+        if let Some(outcome) = self.tick_top_bar(now_ms) {
+            return outcome;
+        }
         if let Some(rep) = &mut self.panel_repeat
             && rep.active
             && now_ms >= rep.next_fire_ms
@@ -83,12 +145,18 @@ impl MobileKeyboard {
             if self.candidates_dirty {
                 self.ensure_candidate_slots();
             }
+            if self.top_bar.is_open() {
+                let _ = self.intercept_top_bar_commands(&mut commands, now_ms);
+            }
             return TouchOutcome {
                 haptic: self.quick_toggles.haptic,
                 haptic_hold: false,
                 needs_render: true,
                 commands,
-                next_tick_ms: self.panel_next_tick_ms(now_ms),
+                next_tick_ms: min_tick(
+                    self.panel_next_tick_ms(now_ms),
+                    self.top_bar_next_tick_ms(now_ms),
+                ),
             };
         }
         if let Some((pid, emoji, dx, dy, start_ms)) = self.emoji_long_press.clone()
@@ -144,17 +212,33 @@ impl MobileKeyboard {
                 };
             }
         }
+        if let Some((pid, index, dx, dy, start_ms)) = self.grid_candidate_long_press
+            && now_ms.saturating_sub(start_ms) >= 340
+        {
+            self.grid_candidate_long_press = None;
+            self.panel_drag = None;
+            if self.open_grid_candidate_choice_popup(pid, index, dx, dy) {
+                return TouchOutcome {
+                    haptic: self.quick_toggles.haptic,
+                    haptic_hold: self.quick_toggles.haptic,
+                    needs_render: true,
+                    commands: Vec::new(),
+                    next_tick_ms: None,
+                };
+            }
+        }
         if let Some((pid, path, _, _, start_ms)) = self.clip_image_long_press.clone()
             && now_ms.saturating_sub(start_ms) >= 340
         {
             self.clip_image_long_press = None;
             self.panel_drag = None;
             self.clip_preview_pointer = Some(pid);
+            let opened = self.open_image_preview(&path);
             return TouchOutcome {
                 haptic: self.quick_toggles.haptic,
                 haptic_hold: self.quick_toggles.haptic,
-                needs_render: false,
-                commands: vec![ShellCommand::PreviewImage(path)],
+                needs_render: opened,
+                commands: Vec::new(),
                 next_tick_ms: None,
             };
         }
@@ -208,12 +292,16 @@ impl MobileKeyboard {
         if self.candidates_dirty {
             self.ensure_candidate_slots();
         }
+        if self.top_bar.is_open() {
+            let intercepted = self.intercept_top_bar_commands(&mut commands, now_ms);
+            needs_render |= intercepted;
+        }
         let next_tick_ms = min_tick(
             min_tick(
                 self.gesture.next_tick_ms(now_ms),
                 self.panel_next_tick_ms(now_ms),
             ),
-            self.fling_next_tick_ms(),
+            min_tick(self.fling_next_tick_ms(), self.top_bar_next_tick_ms(now_ms)),
         );
         TouchOutcome {
             haptic: ((haptic && !suppressed_tap) || haptic_hold) && self.quick_toggles.haptic,

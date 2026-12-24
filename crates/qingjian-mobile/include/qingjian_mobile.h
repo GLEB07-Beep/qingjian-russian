@@ -41,14 +41,11 @@ enum {
     QJ_CMD_VOICE_HOLD_START = 17,
     QJ_CMD_VOICE_CANCEL = 18,
     QJ_CMD_VOICE_FINISH = 19,
-    QJ_CMD_EDIT_PHRASE = 20,
-    QJ_CMD_EDIT_CLIP = 21,
     QJ_CMD_COMMIT_IMAGE = 22,
     QJ_CMD_SAVE_IMAGE = 23,
     QJ_CMD_COMMIT_PAIR = 24,
     QJ_CMD_SKIP_CLOSER = 25,
     QJ_CMD_DELETE_PAIR = 26,
-    QJ_CMD_PREVIEW_IMAGE = 27,
     QJ_CMD_SHOW_NOTICE = 28,
     QJ_CMD_PREPARE_BACKSPACE = 29,
     QJ_CMD_TOGGLE_GAME_KEYBOARD = 30,
@@ -56,6 +53,11 @@ enum {
     QJ_CMD_DELETE_WORD = 32,
     QJ_CMD_DELETE_DRAG_STEP = 33,
     QJ_CMD_END_DELETE_DRAG = 34,
+    QJ_CMD_TOP_BAR_HEIGHT_CHANGED = 35,
+    QJ_CMD_TRANSLATE_REQUEST = 36,
+    QJ_CMD_TRANSLATE_CANCEL = 37,
+    QJ_CMD_NOTICE_ACTION = 38,
+    QJ_CMD_OTP_CONSUMED = 39,
 };
 
 typedef struct QjMetrics {
@@ -171,13 +173,33 @@ uint32_t qj_mobile_set_language(
     uint8_t keep_chinese
 );
 
+void qj_mobile_set_flick_down_edit(
+    QjMobileHandle *handle,
+    uint8_t enabled
+);
+
+/* thumb_side: 0=标准, 1=左手便捷, 2=右手便捷 */
 void qj_mobile_set_layout_prefs(
     QjMobileHandle *handle,
-    uint8_t left_thumb,
+    uint8_t thumb_side,
     uint8_t long_press_upper
 );
 
+void qj_mobile_set_show_period_key(
+    QjMobileHandle *handle,
+    uint8_t enabled
+);
+
 void qj_mobile_set_toolbar_csv(QjMobileHandle *handle, const char *csv);
+
+void qj_mobile_set_symbol_prefs(
+    QjMobileHandle *handle,
+    const char *nine_key_punct,
+    const char *common_symbols,
+    uint8_t pin_common_symbols
+);
+
+const char *qj_mobile_symbol_presets_json(void);
 
 void qj_mobile_set_quick_toggles(
     QjMobileHandle *handle,
@@ -423,6 +445,90 @@ uint8_t qj_mobile_detect_otp(
     size_t out_code_cap,
     uint8_t *out_contextual
 );
+
+float qj_mobile_extra_top_height_pt(const QjMobileHandle *handle);
+
+uint8_t qj_mobile_has_top_bar(const QjMobileHandle *handle);
+
+uint32_t qj_mobile_open_phrase_editor(
+    QjMobileHandle *handle,
+    uint32_t index_plus_one,
+    const char *group
+);
+
+uint32_t qj_mobile_open_clip_editor(
+    QjMobileHandle *handle,
+    uint32_t index,
+    const char *text
+);
+
+uint32_t qj_mobile_open_translate_bar(
+    QjMobileHandle *handle,
+    const char *source,
+    const char *target
+);
+
+uint32_t qj_mobile_close_top_bar(
+    QjMobileHandle *handle,
+    uint8_t confirm_translate
+);
+
+uint8_t qj_mobile_set_translate_result(
+    QjMobileHandle *handle,
+    uint64_t seq,
+    const char *translated
+);
+
+uint8_t qj_mobile_set_translate_error(
+    QjMobileHandle *handle,
+    uint64_t seq,
+    const char *message
+);
+
+uint64_t qj_mobile_show_notice(
+    QjMobileHandle *handle,
+    const char *message,
+    const char *action_id,
+    uint64_t duration_ms,
+    uint64_t now_ms
+);
+
+uint8_t qj_mobile_hide_notice(QjMobileHandle *handle);
+
+uint8_t qj_mobile_has_notice(const QjMobileHandle *handle);
+
+const uint8_t *qj_mobile_notice_text(
+    QjMobileHandle *handle,
+    size_t *out_len
+);
+
+uint64_t qj_mobile_show_otp(
+    QjMobileHandle *handle,
+    const char *code,
+    uint64_t expires_in_ms,
+    uint64_t now_ms
+);
+
+uint8_t qj_mobile_hide_otp(QjMobileHandle *handle);
+
+uint64_t qj_mobile_trigger_sync_neon(
+    QjMobileHandle *handle,
+    const char *phase,
+    uint64_t speed_bytes_per_sec,
+    uint8_t animated,
+    uint64_t now_ms
+);
+
+uint8_t qj_mobile_open_image_preview(
+    QjMobileHandle *handle,
+    const char *path
+);
+
+uint8_t qj_mobile_close_image_preview(QjMobileHandle *handle);
+
+uint8_t qj_mobile_has_image_preview(const QjMobileHandle *handle);
+
+uint32_t qj_mobile_clip_thumb_cache_count(const QjMobileHandle *handle);
 
 #ifdef __cplusplus
 }

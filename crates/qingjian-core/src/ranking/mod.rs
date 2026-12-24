@@ -75,6 +75,13 @@ pub const USER_WORDS_BEFORE_SINGLES: usize = 5;
 /// 光靠扣分 `zi` 开 z-zh 首选会是 只 而不是 子；不排在这里则沉到原样读音的几百个生僻字之后。
 pub const SINGLE_CHARS_BEFORE_FUZZY: usize = 9;
 
+/// 双拼开启「始终允许简拼」时，2 键合法双拼单音节（如 `zg` → 增 / 中国、`bj` → 班 / 北京）
+/// 在高频简拼整词之前保留的纯双拼单字个数：既保住常用纯双拼单字在前，又不让生僻单字把高频简拼词挤出首页。
+pub const SHUANGPIN_SINGLE_CHARS_BEFORE_ABBR: usize = 3;
+
+/// 双拼 2 键合法双拼单音节下，紧跟头几个纯双拼单字之后在首页展示的高频简拼整词条数上限。
+pub const SHUANGPIN_ABBR_WORDS_ON_FIRST_PAGE: usize = 3;
+
 /// 用户选择次数换算成得分加成，词级排序用，见 [`WEIGHT_BONUS`]。
 pub fn weight_bonus(count: u32) -> f64 {
     WEIGHT_BONUS * (1.0 + f64::from(count.min(WEIGHT_CAP))).ln()
@@ -197,21 +204,26 @@ pub fn arrange(
         defer_altered_chars(items, whole, &chosen);
     }
     let single =
-        |item: &Scored<'_>| several && item.coverage == first && item.hit.text.chars().count() == 1;
+        |item: &Scored<'_>| several && item.coverage <= first && item.hit.text.chars().count() == 1;
+    let first_single = |item: &Scored<'_>| single(item) && item.coverage == first;
     // 选过的词（第二项为真）照 `rank` 的位置留在整词里：不提到最前面，也不被名额挤到单字后面；
-    // 多音节输入的首音节单字始终归 `singles`，避免曾选过的单字插到前缀词之前（1 拿 2 那就只能 3 哪）
+    // 正好读满首音节的单字始终归 `singles`，哪怕来自拆开的切法；比首音节短的拆读（`gongfang` 拆出的
+    // `g…` 个/给、`g… o` 乖哦）归 `split`，不借单/双字母旧选词记录绕过沉底；次优切分的短首音节单字
+    // （`fangan` 的 `fan` 凡）归 `singles`，不插到词与前缀词之前
     let mut words = Vec::with_capacity(items.len());
     let mut guesses = Vec::new();
     let mut prefixes = Vec::new();
     let mut singles = Vec::new();
     let mut split = Vec::new();
     for item in items.drain(..) {
-        if single(&item) {
+        if first_single(&item) {
+            singles.push(item);
+        } else if item.split && worded && (item.coverage < whole || !chosen(&item)) {
+            split.push(item);
+        } else if single(&item) {
             singles.push(item);
         } else if chosen(&item) {
             words.push((item, true));
-        } else if item.split && worded {
-            split.push(item);
         } else if item.coverage < whole && item.coverage < complete {
             prefixes.push((item, false));
         } else if item.coverage < whole {
@@ -266,6 +278,54 @@ pub fn arrange(
     items.extend(secondary.into_iter().map(|(item, _)| item));
     items.extend(more_split);
     items.extend(far_split);
+}
+
+/// 2 键双拼开启「始终允许简拼」时的首页交错排布（如小鹤 `zg` = zeng + z'g、`bj` = ban + b'j）：
+/// 纯双拼完整单字先出前 [`SHUANGPIN_SINGLE_CHARS_BEFORE_ABBR`] 个（已选过的单字不占名额），
+/// 紧接着放前 [`SHUANGPIN_ABBR_WORDS_ON_FIRST_PAGE`] 条高频简拼整词（已选过的简拼词优先），
+/// 其余单字与剩余简拼词顺延在后。只应在双拼单音节主切分（`whole == first`）下调用。
+pub fn interleave_shuangpin_abbr_words(
+    items: &mut Vec<Scored<'_>>,
+    chosen: impl Fn(&Scored<'_>) -> bool,
+) {
+    let is_abbr_word = |item: &Scored<'_>| {
+        !item.full_last
+            && item.hit.exact
+            && !item.hit.secondary
+            && item.hit.text.chars().count() >= 2
+    };
+    if !items
+        .iter()
+        .any(|item| item.full_last && item.hit.text.chars().count() == 1)
+        || !items.iter().any(is_abbr_word)
+    {
+        return;
+    }
+    let (abbr_all, rest): (Vec<_>, Vec<_>) = items.drain(..).partition(is_abbr_word);
+    let (mut chosen_abbr, unchosen_abbr): (Vec<_>, Vec<_>) =
+        abbr_all.into_iter().partition(&chosen);
+    chosen_abbr.extend(unchosen_abbr);
+    let mut abbr_front = chosen_abbr;
+    let abbr_rest = abbr_front.split_off(abbr_front.len().min(SHUANGPIN_ABBR_WORDS_ON_FIRST_PAGE));
+
+    let mut lead = Vec::with_capacity(SHUANGPIN_SINGLE_CHARS_BEFORE_ABBR + 2);
+    let mut tail = Vec::with_capacity(rest.len());
+    let mut budget = SHUANGPIN_SINGLE_CHARS_BEFORE_ABBR;
+    for item in rest {
+        let is_chosen = chosen(&item);
+        if is_chosen || (budget > 0 && item.full_last && item.hit.text.chars().count() == 1) {
+            if !is_chosen {
+                budget = budget.saturating_sub(1);
+            }
+            lead.push(item);
+        } else {
+            tail.push(item);
+        }
+    }
+    items.extend(lead);
+    items.extend(abbr_front);
+    items.extend(tail);
+    items.extend(abbr_rest);
 }
 
 #[cfg(test)]

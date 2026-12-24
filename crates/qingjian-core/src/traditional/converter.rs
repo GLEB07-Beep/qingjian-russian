@@ -178,6 +178,7 @@ mod tests {
                     reading: None,
                     translation: None,
                     aux_code: None,
+                    comment: None,
                 })
                 .collect(),
         }
@@ -247,6 +248,7 @@ mod tests {
                     reading: Some("软件".to_owned()),
                     translation: None,
                     aux_code: None,
+                    comment: None,
                 },
                 Candidate {
                     text: "软件".to_owned(),
@@ -255,6 +257,7 @@ mod tests {
                     reading: None,
                     translation: Some(Translation::new(Language::Chinese, vec![sense("软件工程")])),
                     aux_code: None,
+                    comment: None,
                 },
                 Candidate {
                     text: "开发".to_owned(),
@@ -263,6 +266,7 @@ mod tests {
                     reading: None,
                     translation: Some(Translation::new(Language::English, vec![sense("软件")])),
                     aux_code: None,
+                    comment: None,
                 },
             ],
         };

@@ -13,6 +13,17 @@ impl Router {
             self.apply_config(config);
             tracing::info!("configuration reloaded");
         }
+        if let Some(phrases) = prepared.custom_phrases {
+            if let Err(error) = self.engine.set_custom_phrases(phrases) {
+                tracing::warn!(%error, "invalid custom phrases, keeping previous phrases");
+            } else {
+                tracing::info!("custom phrases reloaded");
+            }
+        }
+        if let Some(glossary) = prepared.chinese_glossary {
+            self.engine.set_chinese_glossary(glossary);
+            tracing::info!("chinese glossary reloaded");
+        }
         if let Some(schemes) = prepared.schemes {
             self.apply_prepared_schemes(schemes);
         }
@@ -29,8 +40,8 @@ impl Router {
         if let Some(translator) = prepared.translator {
             self.engine.set_translator(translator);
         }
-        if let Some((model, model_path)) = prepared.model {
-            self.apply_model_config(&model, model_path);
+        if let Some(model) = prepared.model {
+            self.apply_model_config(&model.config, model.files, model.stamp);
         }
         if let Some(cloud) = prepared.cloud {
             self.reload_cloud(cloud);
@@ -47,7 +58,11 @@ impl Router {
         self.engine
             .set_shuangpin_raw_preedit(config.general.shuangpin_raw_preedit);
         self.engine
+            .set_shuangpin_raw_window(config.general.shuangpin_raw_window);
+        self.engine
             .set_shuangpin_full_pinyin(config.general.shuangpin_full_pinyin);
+        self.engine
+            .set_shuangpin_abbreviation(config.general.shuangpin_abbreviation);
         self.engine
             .set_hold_selections(config.general.hold_selections);
         self.engine
@@ -77,6 +92,12 @@ impl Router {
         self.engine.set_traditional(config.general.traditional());
         self.engine
             .set_half_width_symbols(&config.general.half_width_symbols);
+        self.engine
+            .set_half_width_period_after_digit(config.general.half_width_period_after_digit);
+        self.engine
+            .set_calendar_shortcuts(config.general.calendar_shortcuts);
+        self.engine
+            .set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
         self.engine.set_mode_keys(config.shortcut.mode);
         if let Err(error) = self
             .engine

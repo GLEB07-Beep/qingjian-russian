@@ -49,10 +49,11 @@ pub fn draw_pieces_panel(
             continue;
         }
         let is_sel = selected.get(i).copied().unwrap_or(false);
-        // 选中填 palette.pressed + 加粗正文，不刺眼
         let bg = if is_sel { palette.pressed } else { palette.key };
         let is_blank = piece.chars().all(char::is_whitespace);
-        let fg = if is_blank {
+        let fg = if is_sel {
+            palette.on_pressed
+        } else if is_blank {
             palette.gloss
         } else {
             palette.text
@@ -142,7 +143,7 @@ pub fn draw_pieces_panel(
 /// 拆词面板内容区域矩形。
 pub fn pieces_area_rect(layout: &KeyboardLayout) -> PanelRect {
     let scale = layout.scale;
-    let top = layout.strip_height_px + 4.0 * scale;
+    let top = layout.strip_bottom_px() + 4.0 * scale;
     let bottom = (layout.height_px as f32 - PIECES_BAR_PT * scale).max(top + 1.0);
     PanelRect {
         x: 0.0,

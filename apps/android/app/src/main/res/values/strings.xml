@@ -141,7 +141,7 @@
     <string name="height_title">键盘高度</string>
     <string name="height_note">也可以点工具栏的 ↕ 直接拖</string>
     <string name="fullscreen_title">全面屏适配</string>
-    <string name="fullscreen_note">手势条那一截不留白，两个角各放一个键</string>
+    <string name="fullscreen_note">抬高键盘底部，两个角可以各放一个键</string>
     <string name="bottom_left">左下角</string>
     <string name="bottom_right">右下角</string>
     <string name="bottom_switch">切换输入法</string>
@@ -158,6 +158,8 @@
     <string name="fuzzy_note">z = zh 时打 zi 也出「知」</string>
     <string name="full_width_title">中文用全角标点</string>
     <string name="full_width_note">关掉中文键盘打半角标点</string>
+    <string name="period_after_digit_title">数字后的句点保持半角</string>
+    <string name="period_after_digit_note">如 3.14；关掉后数字后面也出「。」</string>
     <string name="pair_punctuation_title">成对符号自动补全</string>
     <string name="pair_punctuation_note">敲（补上），光标停在中间；中文与日文键盘的括号、引号、书名号</string>
     <string name="english_pair_punctuation_title">英文键盘也补全</string>
@@ -240,6 +242,8 @@
     <string name="swipe_input_note">手指不抬起，依次划过要打的字母；打不出来就照常点</string>
     <string name="flick_symbols_title">上滑输入</string>
     <string name="flick_symbols_note">在键上往上一划（斜着划也算），上屏键上角的数字或符号</string>
+    <string name="flick_down_edit_title">下滑快捷编辑</string>
+    <string name="flick_down_edit_note">没在打拼音时，在 Z / X / C / V 上往下一划全选、剪切、复制、粘贴</string>
     <string name="long_press_upper_title">长按出大写</string>
     <string name="long_press_upper_note">长按字母不滑直接松手，上屏大写字母；关着时上屏键上角的符号</string>
     <string name="flick_clear_title">上划删除键清空</string>
@@ -263,10 +267,41 @@
     <string name="follow_ups_title">上屏后联想</string>
     <string name="follow_ups_note">选完一个词，候选条接着给可能跟在后面的词，点一下直接上屏；先按你自己常接的，再按常见搭配</string>
     <string name="spelling_correction_note">拼音敲错时给纠正后的候选；敲的拼音照原样读得通时，纠正只排在后面当备选</string>
-    <string name="arrangement_title">布局</string>
+    <string name="arrangement_title">常用手布局</string>
     <string name="arrangement_standard">默认</string>
     <string name="arrangement_left_thumb">左手便捷</string>
-    <string name="arrangement_note">左手便捷：符号面板的分类竖排在左边、返回在左下角，左手大拇指够得着</string>
+    <string name="arrangement_right_thumb">右手便捷</string>
+    <string name="arrangement_note">按常用手调整面板返回与符号分类位置：左手便捷放左侧，右手便捷镜像到右侧</string>
+    <string name="show_period_key_title">空格旁显示句号键</string>
+    <string name="show_period_key_note">全键盘空格右侧放句号键；关掉后空格变宽，减少误触</string>
+    <string name="enter_sends_message_title">回车键发送消息</string>
+    <string name="enter_sends_message_note">聊天框里回车键写「发送」，按下就发出去，按住换行</string>
+    <string name="nine_key_punct_title">九宫格左侧标点</string>
+    <string name="nine_key_punct_note">放哪些标点、按什么顺序</string>
+    <string name="nine_key_punct_intro">前 4 个直接显示，其余在左侧栏上下滑动；关掉「中文用全角标点」时，逗号、句号等显示成半角</string>
+    <string name="common_symbols_title">常用符号</string>
+    <string name="common_symbols_note">符号面板「常用」里放哪些、按什么顺序</string>
+    <string name="common_symbols_intro">改过之后「常用」只放这里的符号，按这里的顺序，不再按使用次数排</string>
+    <string name="pin_common_symbols_title">固定常用符号顺序</string>
+    <string name="pin_common_symbols_note">「常用」不再按使用次数排，位置不变</string>
+    <string name="pin_common_symbols_custom_note">自定义了符号时总是固定</string>
+    <string name="symbol_list_current_nine_key">当前标点（%1$d/%2$d）</string>
+    <string name="symbol_list_current_common">当前常用符号（%1$d/%2$d）</string>
+    <string name="symbol_list_quick_add">快捷添加</string>
+    <string name="symbol_list_add_custom">添加自定义符号</string>
+    <string name="symbol_list_add_custom_note">可一次输入多个，用空格分隔</string>
+    <string name="symbol_list_add_hint">如 ~ —— 【】 →</string>
+    <string name="symbol_list_add_button">添加</string>
+    <string name="symbol_list_already_exists">这些符号已在列表里，或已达上限</string>
+    <string name="symbol_list_reset">恢复默认</string>
+    <string name="symbol_list_reset_note">清掉自己排的列表，回到默认</string>
+    <string name="symbol_list_move_up">上移</string>
+    <string name="symbol_list_move_down">下移</string>
+    <string name="symbol_list_remove">移除</string>
+    <string name="symbol_summary_default">默认</string>
+    <string name="symbol_summary_auto">自动</string>
+    <string name="symbol_summary_pinned">固定顺序</string>
+    <string name="symbol_summary_custom_count">自定义 %1$d 个</string>
 
     <string name="tab_vocabulary">生词本</string>
 

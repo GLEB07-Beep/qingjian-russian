@@ -23,9 +23,23 @@ pub fn run(config: Option<&Path>, directory: &Path) -> Result<(), Box<dyn std::e
     match config.filter(|path| path.exists()) {
         Some(path) => {
             std::fs::copy(path, &copy)?;
+            for extra in [
+                qingjian_platform::CUSTOM_PHRASES_FILE,
+                qingjian_platform::CHINESE_GLOSS_FILE,
+            ] {
+                let src = path.with_file_name(extra);
+                let dst = directory.join(extra);
+                if src.exists() {
+                    let _ = std::fs::copy(src, dst);
+                } else {
+                    let _ = std::fs::remove_file(dst);
+                }
+            }
         }
         None => {
             let _ = std::fs::remove_file(&copy);
+            let _ = std::fs::remove_file(directory.join(qingjian_platform::CUSTOM_PHRASES_FILE));
+            let _ = std::fs::remove_file(directory.join(qingjian_platform::CHINESE_GLOSS_FILE));
         }
     }
     let settings = Settings::load(copy);
@@ -58,13 +72,13 @@ pub fn run(config: Option<&Path>, directory: &Path) -> Result<(), Box<dyn std::e
             Ok(())
         };
 
-    for page in PageId::ALL {
+    for page in PageId::TOP {
         click(&mut runner, Key::ROOT.child("nav").child(page))?;
         shot(&mut runner, page.label())?;
         if page == PageId::About {
             click(&mut runner, Key::ROOT.child("sources"))?;
         }
-        if matches!(page, PageId::About | PageId::Input | PageId::Dictionaries) {
+        if matches!(page, PageId::About | PageId::Input) {
             let area = content(&runner);
             hover(&mut runner, area)?;
             runner.handle(&Event::Scroll {
@@ -92,9 +106,36 @@ pub fn run(config: Option<&Path>, directory: &Path) -> Result<(), Box<dyn std::e
         shot(&mut runner, "点拼音卡片的箭头：展开双拼的细项")?;
     }
 
-    click(&mut runner, Key::ROOT.child("nav").child(PageId::Phrases))?;
+    for subpage in [
+        PageId::Dictionaries,
+        PageId::MoreDicts,
+        PageId::Glossaries,
+        PageId::Codes,
+        PageId::Learned,
+    ] {
+        if !subpage.shown() {
+            continue;
+        }
+        click(&mut runner, Key::ROOT.child("nav").child(PageId::Words))?;
+        click(&mut runner, Key::ROOT.child(("row", subpage.label())))?;
+        shot(&mut runner, subpage.label())?;
+    }
+
+    click(&mut runner, Key::ROOT.child("nav").child(PageId::Words))?;
+    click(
+        &mut runner,
+        Key::ROOT.child(("row", PageId::Phrases.label())),
+    )?;
+    shot(&mut runner, PageId::Phrases.label())?;
     click(&mut runner, Key::ROOT.child("add-phrase"))?;
     shot(&mut runner, "自定义短语：点「新增」弹出编辑卡片")?;
+    click(&mut runner, Key::ROOT.child(("phrase-position", 0_usize)))?;
+    shot(&mut runner, "自定义短语：弹窗里点「候选位置」菜单")?;
+    runner.handle(&Event::Key(KeyPress::new(
+        KeyCode::Escape,
+        Modifiers::default(),
+    )));
+    runner.rebuild(SCALE, size(), Instant::now())?;
     click(&mut runner, Key::ROOT.child("phrase-save"))?;
     shot(&mut runner, "空着点保存：卡片里说原因")?;
     click(&mut runner, Key::ROOT.child("phrase-text"))?;
@@ -105,6 +146,32 @@ pub fn run(config: Option<&Path>, directory: &Path) -> Result<(), Box<dyn std::e
         "长短语：按框宽折行，超过 12 行时露出光标那几行",
     )?;
     click(&mut runner, Key::ROOT.child("phrase-cancel"))?;
+
+    click(&mut runner, Key::ROOT.child("nav").child(PageId::Words))?;
+    click(
+        &mut runner,
+        Key::ROOT.child(("row", PageId::Blocked.label())),
+    )?;
+    shot(&mut runner, "词库与短语：屏蔽词")?;
+    click(&mut runner, Key::ROOT.child("add-blocked"))?;
+    shot(&mut runner, "屏蔽词：点「新增」行内编辑")?;
+    runner.handle(&Event::Key(KeyPress::new(
+        KeyCode::Escape,
+        Modifiers::default(),
+    )));
+
+    click(&mut runner, Key::ROOT.child("nav").child(PageId::Words))?;
+    click(
+        &mut runner,
+        Key::ROOT.child(("row", PageId::ChineseGloss.label())),
+    )?;
+    shot(&mut runner, "词库与短语：中文释义")?;
+    click(&mut runner, Key::ROOT.child("add-chinese-gloss"))?;
+    shot(&mut runner, "中文释义：点「新增」行内编辑")?;
+    runner.handle(&Event::Key(KeyPress::new(
+        KeyCode::Escape,
+        Modifiers::default(),
+    )));
 
     click(&mut runner, Key::ROOT.child("nav").child(PageId::Advanced))?;
     click(&mut runner, Key::ROOT.child("clear-input-log"))?;

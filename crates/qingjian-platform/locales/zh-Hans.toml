@@ -27,6 +27,9 @@ second_char = "只上屏第二个字"
 last_char = "只上屏最后一个字"
 picked_char = "「{text}」只上屏「{char}」"
 cant_pick_char = "「{text}」取不出单个字"
+promoted = "「{text}」已提权"
+moved_down = "「{text}」已降权"
+regenerating = "模型正在重新生成译词…"
 
 [appearance]
 system = "跟随系统"
@@ -96,6 +99,12 @@ at_most = "最多 {n} 个"
 [commit_key]
 space = "空格"
 enter = "回车"
+
+[data_file]
+unreadable = "读不了 {path}，没有保存：{error}"
+
+[gloss_file]
+empty = "没有读到「词条<Tab>释义」一行一条的内容"
 
 [phrase_file]
 empty = "文件里没有自定义短语"

@@ -14,7 +14,7 @@ mod learner;
 mod muted;
 
 pub use forgotten::Forgotten;
-pub use learner::{Learner, NoLearner};
+pub use learner::{Learner, NoLearner, SkippedDelta};
 pub(super) use muted::MutedLearner;
 
 impl Engine {
@@ -177,12 +177,10 @@ impl Engine {
             source,
             InputSource::Raw | InputSource::Voice | InputSource::FollowUp
         ) {
-            let first = self
-                .last_query
-                .borrow()
-                .as_ref()
-                .and_then(|snapshot| snapshot.candidates.first().map(|top| top == text))
-                .unwrap_or(false);
+            let first = self.last_query.borrow().as_ref().is_some_and(|snapshot| {
+                !snapshot.lead_is_private
+                    && snapshot.candidates.first().is_some_and(|top| top == text)
+            });
             usage.choices = 1;
             usage.first_choices = u64::from(first);
             usage.edited = u64::from(edited);
@@ -275,12 +273,18 @@ impl Engine {
         let mut forgotten = match candidate.kind {
             CandidateKind::Chinese
             | CandidateKind::Code
-            | CandidateKind::Cloud
             | CandidateKind::Sentence
             | CandidateKind::Generated => self.learner.forget(&candidate.text),
+            CandidateKind::Cloud => {
+                let mut f = self.learner.forget(&candidate.text);
+                self.learner.block_cloud(&candidate.text);
+                f.cloud_blocked = true;
+                f
+            }
             CandidateKind::English => Forgotten {
                 user_word: self.learner.forget_english(&candidate.text),
                 learning: false,
+                cloud_blocked: false,
             },
             CandidateKind::Shortcut
             | CandidateKind::Custom(_)
@@ -304,6 +308,26 @@ impl Engine {
         forgotten
     }
 
+    /// 这个候选是否存在可忘掉的用户词或学习记录（供移动端长按区分「删除」与「降权」）。
+    pub fn has_learning_record(&self, candidate: &Candidate) -> bool {
+        match candidate.kind {
+            CandidateKind::Cloud => true,
+            CandidateKind::Chinese
+            | CandidateKind::Code
+            | CandidateKind::English
+            | CandidateKind::Sentence
+            | CandidateKind::Generated => {
+                let text = self.stored_text(candidate);
+                self.learner.has_learning(&text) || self.learner.weight(&text) > 0
+            }
+            CandidateKind::Shortcut
+            | CandidateKind::Custom(_)
+            | CandidateKind::Emoji
+            | CandidateKind::Kaomoji
+            | CandidateKind::Symbol => false,
+        }
+    }
+
     /// 把学习数据与输入日志落盘。壳在停用输入法时调，激活期间也可以定时调（进程被杀时少丢）：
     /// 落盘不改学习状态，所以不像 [`Self::learner_mut`] 那样作废格子缓存。
     pub fn flush_learning(&mut self) {
@@ -314,10 +338,23 @@ impl Engine {
         self.translator.flush();
     }
 
+    /// 轮询磁盘上学习数据是否被设置程序等外部进程修改（删除、导入、清空）；有变化时合并进内存并作废候选缓存。
+    pub fn refresh_learning(&mut self) -> bool {
+        if self.learner.refresh() {
+            self.forget_span_cache();
+            *self.correction_cache.borrow_mut() = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// 词库 / 用户词 / 学习数据或影响查词的开关（模糊音、辅码）变了，整句格子候选全部作废；
     /// 留着等知意分数的重排前快照也是按旧格子算的，一并作废。
     pub(super) fn forget_span_cache(&self) {
         self.span_cache.borrow_mut().clear();
+        self.abbr_span_cache.borrow_mut().clear();
+        self.mixed_readings.borrow_mut().clear();
         self.invalidate_choice_snapshot();
     }
 }

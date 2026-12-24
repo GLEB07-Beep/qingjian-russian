@@ -37,6 +37,14 @@ pub fn available() -> Vec<Language> {
         .collect()
 }
 
+/// 随包自带释义表的语言。
+pub fn bundled_languages() -> Vec<Language> {
+    LANGUAGES
+        .into_iter()
+        .filter(|language| bundled(*language).is_some())
+        .collect()
+}
+
 /// 随包的释义表：macOS 在 `Resources/`，其他平台在随包根的 `data/generated/`（开发时还可能有同目录导出的 TSV），
 /// 最后是随 git 的 `assets/glossary/`（俄语专版的 ru 表只在仓库里维护，词库仓库没有 ru）。
 fn bundled(language: Language) -> Option<PathBuf> {
@@ -88,6 +96,7 @@ fn entry(stem: String, path: &Path) -> Entry {
                 name: metadata.name.clone(),
                 license: metadata.license.clone(),
                 version: metadata.version.clone(),
+                scheme: String::new(),
                 entries: usize::try_from(metadata.entries).unwrap_or(usize::MAX),
                 broken: false,
                 stem,
@@ -101,6 +110,7 @@ fn entry(stem: String, path: &Path) -> Entry {
                 entries: 0,
                 license: String::new(),
                 version: String::new(),
+                scheme: String::new(),
                 broken: true,
             }
         }

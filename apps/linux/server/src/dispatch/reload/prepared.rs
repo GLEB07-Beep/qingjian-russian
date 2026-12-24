@@ -1,12 +1,11 @@
 //! 文件扫描、配置解析、词库和方案读取都在后台完成。
 
-use std::path::PathBuf;
-
 use qingjian_core::{Language, NoTranslator, Translator};
 use qingjian_dictionary::Dictionary;
-use qingjian_platform::{Config, LocalModelConfig, PreparedScheme, SchemeSlot};
+use qingjian_platform::{Config, PreparedScheme, SchemeSlot};
 use qingjian_predict::API_USAGE_FILE;
 
+use super::model::PreparedModel;
 use super::{ConfigReload, mtime};
 use crate::assembly::{self, CloudServices};
 
@@ -15,6 +14,10 @@ pub(super) struct PreparedReload {
     pub(super) state: ConfigReload,
     /// 成功解析的新配置；解析失败时保留正在使用的配置。
     pub(super) config: Option<Config>,
+    /// 单独变化后的自定义短语列表。
+    pub(super) custom_phrases: Option<Vec<qingjian_core::CustomPhrase>>,
+    /// 单独变化后的中文词条释义表。
+    pub(super) chinese_glossary: Option<qingjian_core::ChineseGlossary>,
     /// 已经读好的双拼布局和形码码表。
     pub(super) schemes: Option<PreparedScheme>,
     /// 已读好的附加词库；空数组表示清除。
@@ -23,8 +26,8 @@ pub(super) struct PreparedReload {
     pub(super) english: Option<Box<dyn Translator>>,
     /// 学习语言或释义表变化后的替换器。
     pub(super) translator: Option<Box<dyn Translator>>,
-    /// 需要启动、重载或卸载的本地模型配置及当前解析到的模型路径。
-    pub(super) model: Option<(LocalModelConfig, Option<PathBuf>)>,
+    /// 需要启动、重载、换档或卸载的本地模型变更。
+    pub(super) model: Option<PreparedModel>,
     /// 已初始化的云服务，包括从磁盘读取的用量记录。
     pub(super) cloud: Option<CloudServices>,
 }
@@ -44,6 +47,21 @@ impl PreparedReload {
             None
         };
         state.last_mtime = current;
+        let current_phrases = mtime(&qingjian_platform::phrases_path(&state.config_path));
+        let custom_phrases = if config.is_none() && current_phrases != state.phrases_mtime {
+            Some(qingjian_platform::load_phrases(&state.config_path))
+        } else {
+            None
+        };
+        state.phrases_mtime = current_phrases;
+        let current_chinese_gloss =
+            mtime(&qingjian_platform::chinese_gloss_path(&state.config_path));
+        let chinese_glossary = if current_chinese_gloss != state.chinese_gloss_mtime {
+            Some(qingjian_platform::load_chinese_glossary(&state.config_path))
+        } else {
+            None
+        };
+        state.chinese_gloss_mtime = current_chinese_gloss;
         if let Some(config) = &config {
             state.applied_config = config.clone();
         }
@@ -93,13 +111,28 @@ impl PreparedReload {
         } else {
             None
         };
-        let (model_path, model_files) = state.model_snapshot();
+        let model_dirs = state.model_dirs();
+        let model_files = model_dirs.stamp(&state.applied_config.model);
         let model_changed = state.applied_config.model != state.applied_model
             || (state.applied_config.model.enabled && model_files != state.model_files);
-        state.model_files = model_files;
-        let model = model_changed.then(|| (state.applied_config.model.clone(), model_path));
-        if let Some((model, _)) = &model {
-            state.applied_model = model.clone();
+        let needs_reload = !state
+            .applied_config
+            .model
+            .loads_same_model(&state.applied_model)
+            || (state.applied_config.model.enabled && model_files != state.model_files);
+        state.model_files = model_files.clone();
+        let model = model_changed.then(|| {
+            let files = (needs_reload && state.applied_config.model.enabled)
+                .then(|| model_dirs.resolve(&state.applied_config.model))
+                .flatten();
+            PreparedModel {
+                config: state.applied_config.model.clone(),
+                files,
+                stamp: model_files,
+            }
+        });
+        if let Some(model) = &model {
+            state.applied_model = model.config.clone();
         }
         let cloud = if state.applied_config.predict != state.applied_predict {
             state.applied_predict = state.applied_config.predict.clone();
@@ -113,6 +146,8 @@ impl PreparedReload {
         Self {
             state,
             config,
+            custom_phrases,
+            chinese_glossary,
             schemes,
             dictionaries,
             english,

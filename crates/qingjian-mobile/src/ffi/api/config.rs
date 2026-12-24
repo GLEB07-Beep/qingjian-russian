@@ -1,6 +1,7 @@
 //! 设置：布局、方案、选项、手势、工具栏、字号、输入框上下文与通讯录。
 
-use std::ffi::c_char;
+use std::ffi::{CString, c_char};
+use std::sync::OnceLock;
 
 use crate::gesture::GestureConfig;
 use crate::layout::KeyboardMode;
@@ -217,24 +218,56 @@ pub unsafe extern "C" fn qj_mobile_set_language(
     })
 }
 
-/// 开关左手单手排布与长按出大写偏好。
+/// 配置非组句时 `z / x / c / v` 下滑编辑快捷手势开关（全选 / 剪切 / 复制 / 粘贴，#948）。
+///
+/// # Safety
+/// `handle` 必须有效。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qj_mobile_set_flick_down_edit(handle: *mut QjMobileHandle, enabled: u8) {
+    ffi_guard("qj_mobile_set_flick_down_edit", || {
+        let Some(handle) = (unsafe { handle.as_mut() }) else {
+            return;
+        };
+        let mut cfg = handle.keyboard.gesture_config();
+        cfg.flick_down_edit = enabled != 0;
+        handle.keyboard.set_gesture_config(cfg);
+    })
+}
+
+/// 切换面板常用手排布（0=标准，1=左手便捷，2=右手便捷）与长按出大写偏好。
 ///
 /// # Safety
 /// `handle` 必须有效。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qj_mobile_set_layout_prefs(
     handle: *mut QjMobileHandle,
-    left_thumb: u8,
+    thumb_side: u8,
     long_press_upper: u8,
 ) {
     ffi_guard("qj_mobile_set_layout_prefs", || {
         let Some(handle) = (unsafe { handle.as_mut() }) else {
             return;
         };
-        handle.keyboard.set_left_thumb(left_thumb != 0);
+        handle
+            .keyboard
+            .set_thumb_side(crate::ThumbSide::from_u8(thumb_side));
         let mut cfg = handle.keyboard.gesture_config();
         cfg.long_press_upper = long_press_upper != 0;
         handle.keyboard.set_gesture_config(cfg);
+    })
+}
+
+/// 开关全键盘空格右侧的句号键（#1370）。
+///
+/// # Safety
+/// `handle` 必须有效。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qj_mobile_set_show_period_key(handle: *mut QjMobileHandle, enabled: u8) {
+    ffi_guard("qj_mobile_set_show_period_key", || {
+        let Some(handle) = (unsafe { handle.as_mut() }) else {
+            return;
+        };
+        handle.keyboard.set_show_period_key(enabled != 0);
     })
 }
 
@@ -254,6 +287,45 @@ pub unsafe extern "C" fn qj_mobile_set_toolbar_csv(
         let parsed = unsafe { c_str_opt(csv) };
         handle.keyboard.set_toolbar_csv(parsed);
     })
+}
+
+/// 设置九宫格左侧自定义标点（JSON 数组或空白分隔，传空恢复默认，#1017）
+/// 与符号面板「常用」自定义列表 / 固定顺序开关（#1198）。
+///
+/// # Safety
+/// `handle` 必须有效；两个字符串指针若非空必须为有效 NUL 结尾 UTF-8 字符串。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qj_mobile_set_symbol_prefs(
+    handle: *mut QjMobileHandle,
+    nine_key_punct: *const c_char,
+    common_symbols: *const c_char,
+    pin_common_symbols: u8,
+) {
+    ffi_guard("qj_mobile_set_symbol_prefs", || {
+        let Some(handle) = (unsafe { handle.as_mut() }) else {
+            return;
+        };
+        let nk = crate::panel::parse_symbol_list(
+            unsafe { c_str_opt(nine_key_punct) },
+            crate::panel::MAX_NINE_KEY_PUNCT_ITEMS,
+        );
+        let common = crate::panel::parse_symbol_list(
+            unsafe { c_str_opt(common_symbols) },
+            crate::panel::MAX_COMMON_SYMBOL_ITEMS,
+        );
+        handle
+            .keyboard
+            .set_symbol_prefs(nk, common, pin_common_symbols != 0);
+    })
+}
+
+/// 符号自定义页的缺省内容、快捷添加候选与上限（JSON，静态生命周期，无需释放）。
+#[unsafe(no_mangle)]
+pub extern "C" fn qj_mobile_symbol_presets_json() -> *const c_char {
+    static CACHE: OnceLock<CString> = OnceLock::new();
+    CACHE
+        .get_or_init(|| CString::new(crate::panel::symbol_presets_json()).unwrap_or_default())
+        .as_ptr()
 }
 
 /// 同步功能面板就地开关状态（震动 / 气泡 / 全面屏适配 / 保留中文）。

@@ -124,6 +124,8 @@ impl Router {
         dirs: DataDirs,
     ) {
         let last_mtime = mtime(&config_path);
+        let phrases_mtime = mtime(&qingjian_platform::phrases_path(&config_path));
+        let chinese_gloss_mtime = mtime(&qingjian_platform::chinese_gloss_path(&config_path));
         let code_files = dirs.code_snapshot();
         let code_word_files = dirs.code_word_snapshot();
         let dictionary_files = dirs.dict_snapshot();
@@ -142,6 +144,8 @@ impl Router {
             code_files,
             code_word_files,
             last_mtime,
+            phrases_mtime,
+            chinese_gloss_mtime,
             applied_predict: config.predict.clone(),
             applied_dictionaries: config.dictionaries.clone(),
             applied_aux_code: config.aux_code.clone(),
@@ -163,6 +167,7 @@ impl Router {
             return;
         }
         reload.last_check = Instant::now();
+        self.engine.refresh_learning();
         if let Some(updates) = &reload.updates {
             updates.poll(&reload.update);
         }
@@ -185,6 +190,7 @@ impl Router {
             let stamp = ThemeLibrary::stamp(&dir);
             if stamp != self.config.themes_stamp {
                 self.config.themes_stamp = stamp;
+                self.config.refresh_candidate_skin();
                 self.candidates.configure(self.config.render_settings());
             }
         }
@@ -195,6 +201,18 @@ impl Router {
             let current = mtime(&reload.config_path);
             let changed = current != reload.last_mtime;
             reload.last_mtime = current;
+            changed
+        };
+        let phrases_changed = {
+            let current = mtime(&qingjian_platform::phrases_path(&reload.config_path));
+            let changed = current != reload.phrases_mtime;
+            reload.phrases_mtime = current;
+            changed
+        };
+        let chinese_gloss_changed = {
+            let current = mtime(&qingjian_platform::chinese_gloss_path(&reload.config_path));
+            let changed = current != reload.chinese_gloss_mtime;
+            reload.chinese_gloss_mtime = current;
             changed
         };
         // 用户 `codes/` 或 `schemes/` 下的文件增删或更新（设置页刚导入 / 移除一张码表、改了辅码方案）：不必等配置改动，下一拍就生效
@@ -214,8 +232,21 @@ impl Router {
         if codes_changed {
             self.reload_aux_codes();
         }
+        if chinese_gloss_changed {
+            self.engine
+                .set_chinese_glossary(qingjian_platform::load_chinese_glossary(&path));
+            tracing::info!("chinese glossary reloaded");
+        }
         self.reload_model_if_files_changed();
         if !config_changed {
+            if phrases_changed {
+                let phrases = qingjian_platform::load_phrases(&path);
+                if let Err(error) = self.engine.set_custom_phrases(phrases) {
+                    tracing::warn!(%error, "failed to reload custom phrases");
+                } else {
+                    tracing::info!("custom phrases reloaded");
+                }
+            }
             if words_changed && let Ok(config) = Config::load(&path) {
                 self.reload_schemes(&config);
             }
@@ -290,6 +321,8 @@ impl Router {
         self.engine
             .set_v_mode_clipboard_cb(config.general.v_mode_clipboard_cb);
         self.engine
+            .set_calendar_shortcuts(config.general.calendar_shortcuts);
+        self.engine
             .set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
         self.engine.set_chinese_first(config.general.chinese_first);
         self.engine
@@ -315,6 +348,8 @@ impl Router {
         self.engine.set_auto_space(config.general.auto_space);
         self.engine
             .set_half_width_symbols(&config.general.half_width_symbols);
+        self.engine
+            .set_half_width_period_after_digit(config.general.half_width_period_after_digit);
         self.engine.set_pair_punctuation(
             config.general.pair_punctuation,
             config.general.english_pair_punctuation,
@@ -325,6 +360,8 @@ impl Router {
             .set_shuangpin_raw_window(config.general.shuangpin_raw_window);
         self.engine
             .set_shuangpin_full_pinyin(config.general.shuangpin_full_pinyin);
+        self.engine
+            .set_shuangpin_abbreviation(config.general.shuangpin_abbreviation);
         self.engine
             .set_hold_selections(config.general.hold_selections);
         self.engine

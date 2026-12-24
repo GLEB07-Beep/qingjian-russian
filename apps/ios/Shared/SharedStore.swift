@@ -33,6 +33,13 @@ enum SharedStore {
         ("dafeiyu", "大肥鱼"),
     ]
 
+    /// 面板常用手排布选项（对齐 Rust `ThumbSide` 与 Android `Settings.Arrangement`）。
+    static let arrangementOptions: [(key: String, name: String)] = [
+        ("STANDARD", "默认"),
+        ("LEFT_THUMB", "左手便捷"),
+        ("RIGHT_THUMB", "右手便捷"),
+    ]
+
     /// 主键盘布局列表。
     static let layoutOptions: [(key: String, name: String)] = [
         ("QWERTY", "26 键全拼"),
@@ -111,10 +118,15 @@ enum SharedStore {
     static let fullscreenAdaptKey = "qingjian.fullscreen_adapt"
     static let keepChineseKey = "qingjian.keep_chinese"
     static let leftThumbKey = "qingjian.left_thumb"
+    static let arrangementKey = "qingjian.arrangement"
     static let toolbarCsvKey = "qingjian.toolbar_csv"
+    static let nineKeyPunctKey = "qingjian.nine_key_punct"
+    static let commonSymbolsKey = "qingjian.common_symbols"
+    static let pinCommonSymbolsKey = "qingjian.pin_common_symbols"
     static let fullWidthPunctKey = "qingjian.full_width_punct"
     static let englishCandidatesKey = "qingjian.english_candidates"
     static let flickSymbolsKey = "qingjian.flick_symbols"
+    static let flickDownEditKey = "qingjian.flick_down_edit"
     static let flickClearKey = "qingjian.flick_clear"
     static let flickDeleteLineKey = "qingjian.flick_delete_line"
     static let flickDeleteWordKey = "qingjian.flick_delete_word"
@@ -122,6 +134,7 @@ enum SharedStore {
     static let flickDeleteByCharEnglishKey = "qingjian.flick_delete_by_char_english"
     static let spaceCursorKey = "qingjian.space_cursor"
     static let longPressUpperKey = "qingjian.long_press_upper"
+    static let showPeriodKeyKey = "qingjian.show_period_key"
     static let shuangpinSchemeKey = "qingjian.shuangpin_scheme"
     static let shuangpinRawPreeditKey = "qingjian.shuangpin_raw_preedit"
     static let shuangpinHintsKey = "qingjian.shuangpin_hints"

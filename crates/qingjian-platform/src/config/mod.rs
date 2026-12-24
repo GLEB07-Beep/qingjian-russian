@@ -3,11 +3,13 @@ mod apps;
 mod auto_phrase;
 mod aux_code;
 mod candidate_renderer;
+mod chinese_gloss;
 mod clipboard;
 mod code_rules;
 mod commit_key;
 mod dictionaries;
 mod emoji_count;
+mod file;
 mod font_size;
 mod general;
 mod highlight_keys;
@@ -42,6 +44,7 @@ use qingjian_predict::PredictConfig;
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
+use self::file::write_file;
 use crate::error::ConfigError;
 
 pub use appearance::Appearance;
@@ -52,6 +55,10 @@ pub use apps::{
 pub use auto_phrase::AutoPhraseConfig;
 pub use aux_code::AuxCodeConfig;
 pub use candidate_renderer::CandidateRenderer;
+pub use chinese_gloss::{
+    CHINESE_GLOSS_FILE, chinese_gloss_path, clear_chinese_glossary, import_chinese_glossary,
+    load_chinese_glossary, save_chinese_glossary,
+};
 pub use clipboard::{
     CLIPBOARD_HISTORY_LIMITS, ClipboardConfig, ClipboardEdge, DEFAULT_CLIPBOARD_EXCLUDED_APPS,
 };
@@ -75,7 +82,10 @@ pub use model::{LocalModel, LocalModelConfig, ModelFilesStamp, ZhiyiTier, model_
 pub use modifiers::Modifiers;
 pub use numpad_digit::NumpadDigit;
 pub use page_keys::PageKeys;
-pub use phrases::{export_phrases, import_phrases};
+pub use phrases::{
+    CUSTOM_PHRASES_FILE, export_phrases, export_phrases_tsv, import_phrases, load_phrases,
+    phrases_path,
+};
 pub use preedit_mode::PreeditMode;
 pub use quick_select::QuickSelectKeys;
 pub use scheme::{Scheme, scheme_label, scheme_name};
@@ -272,6 +282,9 @@ page_keys = "[]"
 appearance = "system"
 # 候选窗口主题（主题 id）：qingjian 青简绿 / system-blue 系统蓝 / wechat 微信绿 / sujian 素笺 / sakura 樱花 / dafeiyu 大肥鱼 / miku 初音未来 / bocchi 波奇酱。只对青简渲染器生效
 theme = "qingjian"
+# 启用独立日历快捷缩写（rq / sj / xq / jq / jr）；关掉后这些两字母缩写不再插入日期 / 节气 / 节日候选，
+# v 模式与打出「日期 / 时间 / 星期」时的扩展候选不受影响；双拼 / 注音下默认不按原键触发
+calendar_shortcuts = true
 # 候选窗口排布：vertical 竖排 / horizontal 横排（横排只给高亮候选显示译文）
 # `u` 模式候选旁那行小字（笔顺 / 读音）显不显示。缺省显示：笔画打错位时那里给标准笔顺，
 # 照着就能看出哪一笔敲错了；关掉后候选更干净，也就没有这句提示
@@ -286,6 +299,8 @@ horizontal_grid = false
 # 横排时翻页键（主翻页键、额外翻页键、PageUp / PageDown、Tab）也像 ↓ 一样展开成矩阵并换行，展开后一次翻一屏。
 # 缺省 false：翻页键照旧整页翻。macOS 与 Windows 用
 grid_page_keys = false
+# 横排矩阵展开后，翻页键每次逐行移动而不是一次翻一整屏（6 行）。缺省 false：一次翻一屏。macOS 与 Windows 用
+grid_page_keys_by_row = false
 # 竖排的候选窗口放在光标上方时（下方放不下）倒着排，1 在最下面、紧挨输入行；缺省关。只有 Windows 用
 vertical_reverse_above = false
 # 候选窗口由谁绘制：qingjian 青简渲染器（各平台一致，主题走它）/ system 系统原生绘制（渲染器有问题时的退路）
@@ -343,7 +358,7 @@ double_shift_input = "off"
 default_english = false
 # macOS（需勾「单击 Shift」）与 Windows：按应用记住中英状态，重启青简后重新使用初始模式
 remember_mode_per_app = false
-# 中文模式下（没在组句时）敲的标点转全角：, . ? ! : ; ( ) 等，数字后面的 . 保持半角。Windows 上悬浮状态条的「，。」格可以点着切；macOS 在偏好设置中选择默认中文标点模式
+# 中文模式下（没在组句时）敲的标点转全角：, . ? ! : ; ( ) 等。Windows 上悬浮状态条的「，。」格可以点着切；macOS 在偏好设置中选择默认中文标点模式
 full_width_punctuation = true
 # 英文模式下的同一件事，中英各记一份，状态条切的是当前模式那份；只有 Windows 用
 english_full_width_punctuation = false
@@ -353,6 +368,8 @@ english_full_width_punctuation = false
 english_pair_punctuation = false
 # 中文标点开着也保持半角的符号，几个连写；比如写 "`" 让 ` 键出反引号而不是间隔号 ·。缺省空
 half_width_symbols = ""
+# 中文标点开着时，紧跟在数字后面的 . 保持半角（3.14）；false 则数字后面也出 。，小键盘的点不受影响
+half_width_period_after_digit = true
 # 组句中敲会转全角的标点（, . ? ! 等，翻页键除外）先把高亮候选上屏、再补该标点（nihao, 一气打完「你好，」）；
 # 缺省 false：标点进英文直输段，与以前一致
 punct_commits = false
@@ -384,6 +401,8 @@ shuangpin_raw_preedit = false
 shuangpin_raw_window = false
 # 双拼方案下同时接受全拼：开着时打拼音也用全拼，同一段输入里两种打法可以混用（一边双拼一边全拼的人共用一份配置）
 shuangpin_full_pinyin = false
+# 双拼方案下始终允许简拼：缺省关（仅在双拼断尾或配不出音节时回退简拼）；开着时完整双拼码也允许单键简拼与双拼混合切分（如小鹤 jsji → 计算机）
+shuangpin_abbreviation = false
 # 一段拼音分几次选完时，先选的词留在输入框里、整段选完才一起上屏，退格先撤回最后一次选择；false 为选了就上屏
 hold_selections = true
 # 形码方案：留空或 off 为关，wubi86 为五笔（86 版），也可以写用户数据目录 schemes/ 下自己放的方案目录名。
@@ -402,12 +421,14 @@ system_text_replacements = true
 # 在菜单栏显示「中 / 英」状态项；false 时隐藏，仍可从系统输入源菜单打开设置；只有 macOS 用
 menubar_indicator = true
 
-# 自定义短语示例：取消下面各行注释后启用；同一个输入码下按权重从高到低排在普通候选前面。
+# 自定义短语示例：取消下面各行注释后启用，读到后会挪进同目录的 custom-phrases.tsv；同一个输入码下按权重从高到低排在普通候选前面。
 # [[custom_phrases]]
 # code = "ww"       # 输入码：1–32 个小写英文字母
 # text = "；"       # 原样上屏的文本，可包含空格与换行；{year} {month} {day} {hour} {minute} {second} {weekday} 换成当前时间，{{ }} 是花括号本身
 # weight = 10       # 权重：1–999，可以相同，相同的按文件里的先后
 # enabled = true    # 是否启用
+# position = 2      # 可不写：固定在第几个候选（1–9），要同时写 weight
+# comment = "备注"  # 可不写：显示在候选右侧的说明
 
 [auto_phrase]
 # 五笔连续上屏首次即组词；不影响拼音和双拼的学习规则，关闭不删除已有词
@@ -431,10 +452,10 @@ next_word = "ctrl+v"
 syllable_jump = true
 # Windows：主翻页键之外同时启用的键对，可多选，如 ["[]", ",.", "-="]
 extra_page_keys = []
-# 前缀模式键，只能是 v / u / i 之一且互不相同（这三个字母不是任何拼音音节的开头）
-# 表达式模式：v1+2 出 3，v123 出中文数字
+# 前缀模式键，只能是 v / u / i 之一且互不相同，空串 "" 关闭对应入口（这三个字母不是任何拼音音节的开头）
+# 表达式模式：v1+2 出 3，v123 出中文数字；设为 "" 关闭
 expression = "v"
-# 问字模式：usangemu 问「三个木」（云端答），u4e00 出码点对应的字符（本地答）
+# 问字模式：usangemu 问「三个木」（云端答），u4e00 出码点对应的字符（本地答）；设为 "" 关闭（适合常用 u 开头英文词时）
 question = "u"
 # 没在组句时敲 ? 是否也进问字模式（中英文模式都行，后面跟字母才是问题，跟别的键还原成问号）；false 的话问号就是问号
 question_mark = false
@@ -450,6 +471,8 @@ commit_raw = "enter"
 # 组句时直接选当前页第 2 / 第 3 个候选的符号键（常见 ";" 与 "'"，也可用 "," 等单符号），空串关闭（缺省）
 select_second = ""
 select_third = ""
+# 组句时手动分词键（拆开相连音节，如 xi'an），单个 ASCII 符号，空串关闭；默认 "'"
+separator = "'"
 "#,
     template_shortcut_keys!(),
     r#"
@@ -583,12 +606,14 @@ impl Config {
         self.general.font.trim()
     }
 
-    /// 读配置。文件不存在按默认值；存在但解析失败报错，不要静默吞掉用户的笔误。
+    /// 读配置。文件不存在按默认值（同时加载同目录 `custom-phrases.tsv`）；存在但解析失败报错，不要静默吞掉用户的笔误。
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
+                let mut config = Self::default();
+                phrases::load_or_migrate(path, &mut config);
+                return Ok(config);
             }
             Err(source) => {
                 return Err(ConfigError::Read {
@@ -597,10 +622,11 @@ impl Config {
                 });
             }
         };
-        let config: Self = toml::from_str(&source).map_err(|source| ConfigError::Parse {
+        let mut config: Self = toml::from_str(&source).map_err(|source| ConfigError::Parse {
             path: path.to_owned(),
             source: Box::new(source),
         })?;
+        phrases::load_or_migrate(path, &mut config);
         // 配置或环境变量里的密钥登记给日志掩码；各进程都从这里加载配置，登记在这一处就够
         if let Some(key) = config.predict.resolve_api_key() {
             crate::logs::secrets::register(&key);
@@ -757,19 +783,6 @@ fn section_table<'a>(document: &'a mut DocumentMut, section: &str) -> &'a mut to
         table = table[part].as_table_mut().expect("刚确认过是表");
     }
     table
-}
-
-fn write_file(path: &Path, text: &str) -> Result<(), ConfigError> {
-    let write = || {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        qingjian_core::storage::write_atomic_str(path, text)
-    };
-    write().map_err(|source| ConfigError::Write {
-        path: path.to_owned(),
-        source,
-    })
 }
 
 #[cfg(test)]

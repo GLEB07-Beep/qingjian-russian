@@ -21,6 +21,8 @@ At the top:
 | File | Contents | Includes what you typed |
 |---|---|---|
 | `config.toml` | Settings; see [Editing the configuration file](config-file.md) | No |
+| `custom-phrases.tsv` | Custom phrases; see [Custom phrases](../personalize/phrases.md) | Phrases you entered |
+| `chinese-gloss.tsv` | Chinese glosses you imported or entered; see [Chinese glosses](../learning/translation.md#Chinese-glosses) | Words and glosses you entered |
 | `.env` | The AI service key, only once you've entered one; readable only by your user account | No |
 
 `learning/`: what the input method has learned from your typing.
@@ -32,7 +34,8 @@ At the top:
 | `user-code-words.tsv` | Automatic code phrases by scheme (scheme key, word, code) | Consecutive words and codes |
 | `user-choices.tsv` | Words picked for a given stretch of pinyin | Pinyin and words you picked |
 | `user-demoted.tsv` | Words demoted from the candidate right-click menu (which letters, which word, how many times) | Pinyin and words |
-| `user-days.tsv` and other `*-days.tsv` | When the entries in the tables above were last used | No |
+| `user-cloud-blocked.tsv` | Deleted cloud suggestions, which cloud suggestions no longer offer | Words and sentences |
+| `user-days.tsv` and other `*-days.tsv` | Last-used or recorded dates for the tables above (frequencies, English words, typos, demoted words, dismissed cloud suggestions) | No |
 | `user-english.tsv` | English words committed as typed | English words |
 | `user-typos.tsv` | Spelling corrections you accepted (what you typed and what you meant) | Pinyin syllables |
 | `user-ngram.tsv` | Which words follow which | Words typed in sequence |
@@ -79,15 +82,16 @@ At the top:
 
 These files are replaced whole each time, so even if the input method crashes it never leaves a half-written file. Earlier versions kept them all loose in the data folder; after upgrading they're moved into the folders above the first time Qingjian starts. Once moved, going back to an older version means it won't find them.
 
-To start your typing habits over, delete the tables in `learning/` whose names start with `user` (except `user-glossary-*`); clear the vocabulary book on the 生词本 (Vocabulary book) page in Settings.
+To start your typing habits over, click 全部清空… (Clear All…) under 设置 → 词库与短语 → 输入习惯 (Settings → Dictionaries & Phrases → Typing Habits) — no need to delete files manually, and a running input method clears its in-memory habits as well. Clear the vocabulary book on the 生词本 (Vocabulary book) page in Settings.
 
 ## Moving to another computer
 
 导入、导出设置 (Import, export settings) under 设置 → 高级 (Settings → Advanced) saves your settings as a `.toml` file to import on the other computer:
 
-- The exported file leaves out custom phrases (imported and exported separately on the 自定义短语 page), the AI service key and the floating status bar's position on screen; importing keeps this computer's own values for those.
+- The exported file leaves out custom phrases (imported and exported separately under 词库与短语 → 自定义短语), typing habits (which can be exported as `.qjz` under 词库与短语 → 输入习惯), the AI service key and the floating status bar's position on screen; importing keeps this computer's own values for those.
 - Importing replaces the rest of the settings, and first saves the old configuration as `config.before-import.toml` in the same folder so you can copy it back. If the file's settings can't be read, nothing changes.
-- Typing habits, your own words, imported dictionaries and other data files aren't included; to move them too, fully quit Qingjian on both computers and copy the whole data folder (between the same version).
+- Export typing habits (including your own words) as `.qjz` under 词库与短语 → 输入习惯 and import the file on the same page on the other computer; it merges with what is already there.
+- Imported dictionaries, the vocabulary book, statistics and other data files aren't included; to move everything, fully quit Qingjian on both computers and copy the whole data folder (between the same version).
 
 ## Runtime logs
 
@@ -96,11 +100,11 @@ To start your typing habits over, delete the tables in `learning/` whose names s
 - **Linux**: `~/.local/state/qingjian/logs` (under `XDG_STATE_HOME` if that's set).
 
 打开日志目录 (Open log folder) under 设置 → 高级 → 日志文件 (Settings → Advanced → Log files) opens it directly; 打包到桌面 (Bundle to desktop) packs the logs together with your settings (keys scrubbed) into a zip to attach to a report; see [Reporting problems](../help/feedback.md).
-One file per day, kept for 7 days. What you type isn't recorded by default, only counts such as which app you're typing in, how many keys each composition took and how many characters were committed; only with 详细日志 (Verbose logging) on is each keystroke recorded.
+One file per day, kept for 7 days. What you type isn't recorded by default, only counts such as which app you're typing in, how many keys each composition took and how many characters were committed, plus how many milliseconds each stage took when a key was slow to process; only with 详细日志 (Verbose logging) on is each keystroke recorded.
 
 ## Using your own local sentence model
 
-On macOS and Windows, the local sentence model Hanzhang Tongbian is downloaded under 设置 → 实验功能 (Settings → Experimental features) into the folders below; the Linux version bundles it. To use a model you've trained yourself, put `hanzhang-tongbian-small.qjm` into the folder below; after the input method restarts, it's used first:
+On macOS, Windows and Linux, the local sentence model Hanzhang Tongbian can be downloaded under 设置 → 实验功能 (Settings → Experimental features) into the folders below (the Linux version also bundles a copy, with the downloaded folder taking precedence). To use a model you've trained yourself, put `hanzhang-tongbian-small.qjm` into the folder below; after the input method restarts, it's used first:
 
 - **macOS**: `~/Library/Application Support/Qingjian/downloads/models/hanzhang-tongbian/`
 - **Windows**: `%LOCALAPPDATA%\Qingjian\downloads\models\hanzhang-tongbian\`

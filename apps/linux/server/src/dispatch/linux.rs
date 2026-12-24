@@ -38,11 +38,12 @@ impl Router {
                 let info = self.sessions.get_mut(&session)?;
                 let was_active = info.active;
                 info.active = focused;
-                info.switch_tap = None;
+                info.clear_switch_state();
                 info.display_frame = None;
                 info.last_frame = None;
                 if !focused && self.focused == Some(session) {
                     self.end_translation();
+                    self.stop_rescoring();
                     self.engine.note_displayed(std::iter::empty());
                     self.engine.cancel_prediction();
                 }
@@ -75,7 +76,7 @@ impl Router {
                 }
                 let info = self.sessions.get_mut(&session)?;
                 info.active = false;
-                info.switch_tap = None;
+                info.clear_switch_state();
                 info.display_frame = None;
                 info.last_frame = None;
                 self.flush_learning();
@@ -138,19 +139,44 @@ impl Router {
                 let keys = self.config.switch_keys();
                 let info = self.sessions.get_mut(&session)?;
                 if release {
-                    if info.switch_tap == Some(event.virtual_key) {
-                        info.switch_tap = None;
-                        commit = self.toggle_english(session);
-                        switched = Some(self.sessions[&session].english);
-                        outcome = KeyOutcome::Consumed;
+                    // 只有单击切换键本身的抬起才可能切换；普通键抬起不消费待定状态
+                    // （打完字母还没松手就点 Shift 的快速输入仍需切换）。
+                    if info.switch_down == Some(event.virtual_key) {
+                        info.switch_down = None;
+                        if info.switch_tap.take() == Some(event.virtual_key) {
+                            commit = self.toggle_english(session);
+                            switched = Some(self.sessions[&session].english);
+                            // 切换照做，但这次抬起不吃（保持 Passthrough）：切换键是修饰键，
+                            // GNOME Wayland 只对通过输入法过滤的事件更新 text-input 客户端的
+                            // 修饰键状态；吃掉抬起会让客户端里的 Shift / Ctrl 一直按着。
+                        }
+                    } else if info.switch_tap_blocked == Some(event.virtual_key) {
+                        info.switch_tap_blocked = None;
                     }
                 } else if keys.ctrl_alt_space && codes::is_ctrl_alt_space(&event) {
-                    info.switch_tap = None;
+                    info.clear_switch_state();
                     commit = self.toggle_english(session);
                     switched = Some(self.sessions[&session].english);
                     outcome = KeyOutcome::Consumed;
                 } else {
-                    info.switch_tap = codes::switch_tap(keys, &event);
+                    let tap = codes::switch_tap(keys, &event);
+                    if let Some(vk) = tap {
+                        info.switch_down = Some(vk);
+                        if info.switch_tap_blocked == Some(vk) {
+                            info.switch_tap_blocked = None;
+                            info.switch_tap = None;
+                        } else {
+                            info.switch_tap = Some(vk);
+                        }
+                    } else {
+                        if !codes::is_tap_modifier(event.virtual_key)
+                            && let Some(modifier) = codes::pressed_switch_modifier(keys, &event)
+                            && info.switch_down != Some(modifier)
+                        {
+                            info.switch_tap_blocked = Some(modifier);
+                        }
+                        info.switch_tap = None;
+                    }
                     event.modifiers.english_mode = info.english;
                     if !codes::is_tap_modifier(event.virtual_key)
                         && !self.engine.composition().is_empty()
@@ -166,6 +192,7 @@ impl Router {
                         }
                         outcome = KeyOutcome::Consumed;
                     } else {
+                        let was_empty = self.engine.composition().is_empty();
                         let effect = if codes::is_tap_modifier(event.virtual_key) {
                             Effect::Passthrough
                         } else {
@@ -173,6 +200,21 @@ impl Router {
                         };
                         match effect {
                             Effect::Changed(text) => {
+                                if !self.engine.composition().is_empty() {
+                                    // 只在起组句那一键采应用光标前文（与 macOS / Windows 对齐）：
+                                    // Qt6 / Wayland 等应用把行内拼音写进文本缓冲后，`surroundingText()` 会带上当前 preedit，
+                                    // 组句中途反复覆盖会把原始拼音塞给模型、破坏上下文重排。
+                                    if was_empty {
+                                        self.set_surrounding_before(
+                                            surrounding.as_ref().map(|item| item.before.as_str()),
+                                        );
+                                    }
+                                    if let Some(committed) =
+                                        text.as_deref().filter(|committed| !committed.is_empty())
+                                    {
+                                        self.append_surrounding_before(committed);
+                                    }
+                                }
                                 self.recompose(surrounding);
                                 commit = text;
                                 outcome = KeyOutcome::Consumed;
@@ -197,6 +239,11 @@ impl Router {
                         let offset = self.highlight / self.config.page_size * self.config.page_size;
                         commit = self.commit_index(offset + index);
                         if commit.is_some() {
+                            if let Some(text) = commit.as_deref().filter(|text| !text.is_empty())
+                                && !self.engine.composition().is_empty()
+                            {
+                                self.append_surrounding_before(text);
+                            }
                             self.recompose(None);
                             outcome = KeyOutcome::Consumed;
                         }
@@ -251,7 +298,7 @@ impl Router {
 
     fn discard_session(&mut self, session: SessionId) {
         let info = self.sessions.get_mut(&session).expect("known session");
-        info.switch_tap = None;
+        info.clear_switch_state();
         info.display_frame = None;
         info.last_frame = None;
         info.composed = None;

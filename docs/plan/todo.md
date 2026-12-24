@@ -125,8 +125,7 @@
     `Frame` 加 `notice: Option<String>`（不参与 `is_empty`），`dispatch/shortcut.rs::forget_on_page` 填、`handle_key` 开头清（只活到下一次按键）；
     自绘候选窗 `ui/candidates/view.rs` 画在拼音行下方（淡色小字）。host 测已加。
   - [~] **⑤ 任务栏点中/英反同步**（★☆☆ / 低 / 0.5 天）：**代码完成，待真机测**（2026-09-11）。
-    激活时对转换模式 compartment 挂 `ITfCompartmentEventSink`（`com/conversion.rs`），`OnChange` 读回 `NATIVE` 位、与当前模式不同才翻转
-    （防回环），顺带刷指示器 + 上报 Server 让悬浮状态条也同步。纯 DLL 改动、无新协议。
+    任务栏的中 / 英就是我们的语言栏按钮，点它走 `mode/button.rs` 的点击，切换后上报 Server、悬浮状态条同步；转换模式 compartment 只写不跟。
   - [~] **符号面板**：代码完成，待真机测（2026-10-13）。2026-11-04 起两端都由 qingjian-render 画（主题 `panel` 一节），待真机验；
     按键与鼠标同 macOS，入口在悬浮状态条「符」格与托盘中 / 英图标的右键菜单。
     2026-11-04 加「翻译」组（两端，Core `panel/translate`）：框里打一句、停键后译文进 preedit、回车上屏，`[shortcut] translate_panel` 快捷键，
@@ -155,6 +154,7 @@
   - [ ] 中文与英文、数字之间自动加空格：Linux
   - [ ] 横排时 ↑ / ↓ 展开成多行：Linux
   - [ ] 横排时翻页键展开成多行：Linux
+  - [ ] 横排矩阵展开后翻页键逐行移动：Linux
   - [ ] 上屏键自定义：macOS
   - [ ] 回车优先上屏译词：Windows、Linux
   - [ ] 额外翻页键：Linux
@@ -164,19 +164,16 @@
   - [ ] Ctrl + Shift + F 切换简繁输出：macOS、Linux
   - [ ] 双拼键位提示：Linux
   - [ ] 拼音行显示声调：Linux
-  - [ ] 实验功能（知意、含章·通变）：Linux
   - [ ] 知意按电源自动切档：Windows、Linux
   - [ ] 青简剪贴板：Linux
   - [ ] v 模式参数 `cb` 读系统剪贴板：macOS、Linux
   - [ ] 小键盘数字：macOS、Linux
-  - [ ] 双拼候选窗显示按键：Linux
   - [ ] 组句时切换单字模式：macOS、Linux
   - [ ] 组句时按词跳：Linux
   - [ ] 按音节首字母跳光标：Linux
-  - [ ] 候选字粗细：macOS
   - [ ] 成对符号自动补全：Linux
   - [ ] 发音（朗读高亮的候选）：macOS、Linux
-  - [ ] 以词定字快捷键：macOS、Linux
+  - [ ] 以词定字快捷键：macOS
 - [ ] 剪贴板局域网同步：Linux；扫码配对、Android 全屏霓虹灯、蓝牙兜底
 - [x] 安卓词库改成和桌面一样从词库仓库（qingjian-dicts）下载：随包只留通用与成语，其余领域词库与释义表在「词库」页列出来下载、更新、删除；学了还没装释义表的语言时首页提示去下载（2026-11-30，下载与桌面共用 `qingjian-download`）
 

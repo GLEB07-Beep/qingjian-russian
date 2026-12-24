@@ -190,20 +190,50 @@ pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_mobileSetLangua
     if has_commands { JNI_TRUE } else { JNI_FALSE }
 }
 
-/// 同步左手单手排布与「长按字母键默认出大写」偏好。
+/// 配置非组句时 `z / x / c / v` 下滑编辑快捷手势开关（全选 / 剪切 / 复制 / 粘贴，#948）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_mobileSetFlickDownEdit<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    enabled: jboolean,
+) {
+    let _ = with_handle(handle, |h| {
+        let mut cfg = h.keyboard.gesture_config();
+        cfg.flick_down_edit = enabled == JNI_TRUE;
+        h.keyboard.set_gesture_config(cfg);
+    });
+}
+
+/// 同步面板常用手排布（0=标准，1=左手便捷，2=右手便捷）与「长按字母键默认出大写」偏好。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_mobileSetLayoutPrefs<'local>(
     _env: JNIEnv<'local>,
     _this: JObject<'local>,
     handle: jlong,
-    left_thumb: jboolean,
+    thumb_side: jint,
     long_press_upper: jboolean,
 ) {
     let _ = with_handle(handle, |h| {
-        h.keyboard.set_left_thumb(left_thumb == JNI_TRUE);
+        let side = u8::try_from(thumb_side).unwrap_or(0);
+        h.keyboard
+            .set_thumb_side(qingjian_mobile::ThumbSide::from_u8(side));
         let mut cfg = h.keyboard.gesture_config();
         cfg.long_press_upper = long_press_upper == JNI_TRUE;
         h.keyboard.set_gesture_config(cfg);
+    });
+}
+
+/// 同步「空格旁显示句号键」偏好（#1370）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_mobileSetShowPeriodKey<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    enabled: jboolean,
+) {
+    let _ = with_handle(handle, |h| {
+        h.keyboard.set_show_period_key(enabled == JNI_TRUE);
     });
 }
 
@@ -223,6 +253,51 @@ pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_mobileSetToolba
     let _ = with_handle(handle, |h| {
         h.keyboard.set_toolbar_csv(parsed.as_deref());
     });
+}
+
+/// 同步九宫格左侧自定义标点（#1017）与符号面板「常用」自定义列表/固定顺序开关（#1198）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_mobileSetSymbolPrefs<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    nine_key_punct: JString<'local>,
+    common_symbols: JString<'local>,
+    pin_common_symbols: jboolean,
+) {
+    let nk_str = if nine_key_punct.is_null() {
+        None
+    } else {
+        env.get_string(&nine_key_punct).ok().map(String::from)
+    };
+    let common_str = if common_symbols.is_null() {
+        None
+    } else {
+        env.get_string(&common_symbols).ok().map(String::from)
+    };
+    let nk = qingjian_mobile::parse_symbol_list(
+        nk_str.as_deref(),
+        qingjian_mobile::MAX_NINE_KEY_PUNCT_ITEMS,
+    );
+    let common = qingjian_mobile::parse_symbol_list(
+        common_str.as_deref(),
+        qingjian_mobile::MAX_COMMON_SYMBOL_ITEMS,
+    );
+    let _ = with_handle(handle, |h| {
+        h.keyboard
+            .set_symbol_prefs(nk, common, pin_common_symbols == JNI_TRUE);
+    });
+}
+
+/// 符号自定义页的缺省内容、快捷添加候选与上限（JSON）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_symbolPresetsJson<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+) -> jni::sys::jstring {
+    env.new_string(qingjian_mobile::symbol_presets_json())
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// 同步功能面板「键盘设置」就地开关状态（震动 / 气泡 / 全面屏适配 / 保留中文）。

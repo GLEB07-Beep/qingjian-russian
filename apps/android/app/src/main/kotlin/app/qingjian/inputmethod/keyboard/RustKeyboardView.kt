@@ -73,11 +73,8 @@ class RustKeyboardView(
         fun onClipboardChanged()
         fun onVoiceHoldStart(): Boolean
         fun onRequestSurrounding(): Pair<String, String>?
-        fun onEditPhrase(index: Int?, group: String)
-        fun onEditClip(index: Int, text: String)
         fun onCommitImage(path: String)
         fun onSaveImage(path: String)
-        fun onPreviewImage(path: String)
         fun onCommitPair(text: String, back: Int)
         fun onSkipCloser(closer: String)
         fun onDeletePair(open: String, close: String)
@@ -85,13 +82,15 @@ class RustKeyboardView(
         fun onSetComposingText(preedit: String)
         fun onClearComposingText()
         fun onFinishComposingText()
-        fun onShowNotice(text: String)
+        fun onNoticeAction(actionId: String)
         fun onPrepareBackspace()
         fun onDeleteLine()
         fun onDeleteWord()
         fun onDeleteDragSteps(steps: Int)
         fun onEndDeleteDrag()
         fun onToggleGameKeyboard()
+        fun onTranslateRequest(seq: Long, source: String, target: String, text: String)
+        fun onTranslateCancel()
     }
 
     internal val density = resources.displayMetrics.density
@@ -110,6 +109,10 @@ class RustKeyboardView(
     internal var hwHeight = 0
     internal var hwDisabled = false
     internal var destroyed = false
+    /** 键盘窗口当前是否处于可见态（由 IME `onStartInputView`/`onWindowShown` 与 `onFinishInputView`/`onWindowHidden` 驱动，避免隐藏态向 Surface 推帧导致回桌面闪烁 #1199）。 */
+    internal var windowVisible = false
+    /** 窗口隐藏期间累积了待渲染的状态变更，重新可见首帧合并补画一次。 */
+    internal var pendingRender = false
     internal var returnLabel: String = DEFAULT_RETURN_LABEL
     internal var pendingContactsJson: String? = null
     internal var pendingContactDetails: Boolean = settings.contactDetails
@@ -129,6 +132,7 @@ class RustKeyboardView(
     internal var pendingCodeInputMode: Boolean = false
     internal var pendingOpenFunctionsTab: Int? = null
     internal var lastAcceptsSuggestions: Boolean = true
+    internal var lastHasNotice: Boolean = false
     internal var predictionPolling: Boolean = false
     internal var surroundingSent: Boolean = false
     var onStripStateChanged: (() -> Unit)? = null
@@ -143,17 +147,8 @@ class RustKeyboardView(
     internal val sentPreedits = ArrayDeque<String>()
     internal var composingLost = false
     internal var activeTouchPointers = 0
+    internal var extraTopHeightDp = 0f
 
-    internal data class ClipboardImageSlot(
-        val path: String,
-        val rect: RectF,
-        val clipTop: Float,
-        val clipBottom: Float,
-    )
-    internal var visibleClipImages: List<ClipboardImageSlot> = emptyList()
-    internal val clipThumbnails = HashMap<String, Bitmap?>()
-    internal val clipThumbRect = RectF()
-    internal val clipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     internal var palette: Palette = Palette.of(settings.theme, dark)
     internal val choicePopupOverlay = RustChoicePopupOverlay(this)
 
@@ -381,6 +376,29 @@ class RustKeyboardView(
         renderDirty()
     }
 
+    /** 同步 IME 窗口可见状态：隐藏时停掉定时器、云联想轮询和浮层气泡并门控渲染；重新可见时补画一帧并接回轮询（#1199）。 */
+    fun setWindowVisible(visible: Boolean) {
+        if (windowVisible == visible) {
+            if (visible) resumeAfterHidden()
+            return
+        }
+        windowVisible = visible
+        if (visible) resumeAfterHidden() else pauseWhileHidden()
+    }
+
+    private fun pauseWhileHidden() {
+        cancelTick()
+        stopPredictionPolling()
+        choicePopupOverlay.dismiss()
+    }
+
+    /** 隐藏期间攒下的渲染合并补画一帧，并接回被停掉的云联想轮询。 */
+    private fun resumeAfterHidden() {
+        if (!canRenderNow()) return
+        if (pendingRender || !hasRenderedFrame()) renderDirty()
+        updatePredictionPolling(handle)
+    }
+
     /** 更新回车键文案（随输入框 `imeOptions` 变化）。 */
     fun setReturnLabel(label: String?) {
         val next = label?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_RETURN_LABEL
@@ -408,7 +426,6 @@ class RustKeyboardView(
         }
         bitmap?.recycle()
         bitmap = null
-        clearClipThumbnails()
         releaseHardwareBuffers()
     }
 
@@ -445,7 +462,7 @@ class RustKeyboardView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val widthPx = MeasureSpec.getSize(widthMeasureSpec)
         val stripDp = STRIP_HEIGHT_DP * maxOf(1f, settings.textSize.scale)
-        val heightDp = stripDp + (4f * ROW_HEIGHT_DP * settings.heightPercent / 100f + 8f)
+        val heightDp = stripDp + (4f * ROW_HEIGHT_DP * settings.heightPercent / 100f + 8f) + extraTopHeightDp
         val heightPx = (heightDp * density).roundToInt() + hudOffsetPx
         setMeasuredDimension(widthPx, heightPx)
     }
@@ -585,7 +602,20 @@ class RustKeyboardView(
         return true
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        resumeAfterHidden()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) resumeAfterHidden() else pauseWhileHidden()
+    }
+
     override fun onDraw(canvas: Canvas) {
+        if (pendingRender && canRenderNow()) {
+            renderDirty(invalidateView = false)
+        }
         if (BuildConfig.DEBUG) {
             drawDebugHud(canvas)
         }
@@ -593,7 +623,6 @@ class RustKeyboardView(
         if (bmp != null && !bmp.isRecycled) {
             canvas.drawBitmap(bmp, 0f, hudOffsetPx.toFloat(), null)
         }
-        drawClipboardThumbnails(canvas)
     }
 
     override fun onDetachedFromWindow() {

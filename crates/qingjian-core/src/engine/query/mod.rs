@@ -2,8 +2,6 @@
 
 use std::time::Instant;
 
-use converting::trim_sentence_alternates;
-
 use crate::engine::Learner;
 use crate::engine::keys::is_raw;
 use crate::ranking::{self, Scored};
@@ -23,10 +21,13 @@ mod modes;
 mod nine_key;
 mod phonetic;
 mod result;
+mod shuangpin_abbr;
 mod snapshot;
 
+pub(in crate::engine) use converting::sentence_display_limit;
 pub(in crate::engine) use direct_aux::DirectAuxSnapshot;
 pub(in crate::engine) use nine_key::KeypadWordIndex;
+pub(in crate::engine) use shuangpin_abbr::shuangpin_abbr_reading_penalty;
 
 pub(crate) use english_mix::{EnglishHead, EnglishTail};
 pub use result::Query;
@@ -43,11 +44,11 @@ impl Engine {
         self.last_choice.set(None);
         self.last_choice_scores.borrow_mut().clear();
         self.corrected_alternates.borrow_mut().clear();
-        self.direct_aux_consumptions.borrow_mut().scope.clear();
-        self.direct_aux_consumptions
-            .borrow_mut()
-            .consumptions
-            .clear();
+        let mut direct_aux = self.direct_aux_consumptions.borrow_mut();
+        direct_aux.scope.clear();
+        direct_aux.consumptions.clear();
+        direct_aux.strict_choice_filter = false;
+        drop(direct_aux);
         self.forget_stale_compose();
         let mut query = if let Some((cached, corrected)) = self.take_choice_snapshot() {
             *self.corrected_alternates.borrow_mut() = corrected;
@@ -56,11 +57,7 @@ impl Engine {
             let mut query = match self.query_inner() {
                 Ok(query) => query,
                 Err(error) => {
-                    if !self
-                        .custom_phrases
-                        .iter()
-                        .any(|p| p.enabled && p.code == self.composition.scope())
-                    {
+                    if !self.has_enabled_custom_phrase(self.composition.scope()) {
                         return Err(error);
                     }
                     Query::custom_only(
@@ -92,11 +89,17 @@ impl Engine {
             self.order_by_context(&mut query.candidates.items);
             query
         };
-        if let Some(pending_request) = self.rerank_choices(&mut query.candidates.items) {
+        if let Some(pending_request) =
+            self.rerank_choices(&mut query.candidates.items, query.correction.as_ref())
+        {
             self.save_choice_snapshot(pending_request, &query);
         }
         self.lift_contact(&mut query.candidates.items);
-        trim_sentence_alternates(&mut query.candidates.items);
+        let syllables = query
+            .segmentations
+            .first()
+            .map_or(0, |best| best.syllables.len());
+        self.trim_sentence_alternates(&mut query.candidates.items, syllables);
         // 降权放在重排、提联系人与整句截断之后：挪动格数与用户看到的候选顺序一致，不会被知意拉回首位
         self.apply_demotions(&mut query.candidates.items);
         if self.composition.single_chars() {
@@ -145,6 +148,11 @@ impl Engine {
                 .take(QuerySnapshot::MAX_CANDIDATES)
                 .map(|c| c.text.clone())
                 .collect(),
+            lead_is_private: query
+                .candidates
+                .items
+                .first()
+                .is_some_and(|c| self.is_private_name(&c.text)),
             lead_sentence: query
                 .candidates
                 .items
@@ -219,6 +227,7 @@ pub(super) fn chinese_candidate(item: &Scored<'_>, aux_code: Option<&str>) -> Ca
         reading: None,
         translation: None,
         aux_code: aux_code.map(str::to_owned),
+        comment: None,
     }
 }
 

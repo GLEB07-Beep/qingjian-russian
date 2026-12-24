@@ -187,8 +187,8 @@ impl MobileKeyboard {
                 });
             }
             // 组句态按住拼音行：支持点击与左右拖动移光标并逐格轻震
-            let preedit_h = self.layout.strip_height_px * 0.34;
-            if !self.session.preedit().is_empty() && event.y < preedit_h && event.x < ex {
+            let preedit_bottom = self.layout.strip_top_px() + self.layout.strip_height_px * 0.34;
+            if !self.session.preedit().is_empty() && event.y < preedit_bottom && event.x < ex {
                 self.strip_button_pointer = Some(event.id);
                 self.preedit_drag = Some((event.id, None));
                 return Some(TouchOutcome {
@@ -340,7 +340,11 @@ impl MobileKeyboard {
         } else if !is_idle {
             let (ex, ey, ew, eh) = expand_button_rect(&self.layout);
             if event.x >= ex && event.x <= ex + ew && event.y >= ey && event.y <= ey + eh {
-                self.set_panel(ActivePanel::candidate_grid());
+                if self.session.is_composing() {
+                    self.set_panel(ActivePanel::candidate_grid());
+                } else {
+                    self.session.dismiss_offers();
+                }
                 needs_render = true;
             }
         }
@@ -394,7 +398,14 @@ impl MobileKeyboard {
                 self.open_clipboard_panel(false);
                 *needs_render = true;
             }
-            ToolbarAction::Translate => commands.push(ShellCommand::OpenTranslate),
+            ToolbarAction::Translate => {
+                if matches!(self.top_bar, crate::top_bar::TopBar::Translate(_)) {
+                    commands.extend(self.close_top_bar(true));
+                    *needs_render = true;
+                } else {
+                    commands.push(ShellCommand::OpenTranslate);
+                }
+            }
             ToolbarAction::Resize => {
                 self.start_resize();
                 *needs_render = true;

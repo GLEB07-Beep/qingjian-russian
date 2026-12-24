@@ -7,6 +7,7 @@ import app.qingjian.inputmethod.keyboard.HapticStrength
 import app.qingjian.inputmethod.settings.BottomAction
 import app.qingjian.inputmethod.settings.GameKeyboard
 import app.qingjian.inputmethod.settings.Settings
+import app.qingjian.inputmethod.settings.SymbolListStore
 import app.qingjian.inputmethod.theme.TextSize
 
 /**
@@ -44,6 +45,18 @@ class KeyboardSettingsActivity : PageActivity() {
                     prefs.edit().putBoolean(Settings.KEY_POPUP, it).apply()
                 },
                 arrangementPicker(settings),
+                ui.toggle(R.string.show_period_key_title, R.string.show_period_key_note, settings.showPeriodKey) {
+                    prefs.edit().putBoolean(Settings.KEY_SHOW_PERIOD_KEY, it).apply()
+                },
+                ui.link(R.string.nine_key_punct_title, nineKeyPunctSummary(settings), R.string.nine_key_punct_note) {
+                    startActivity(SymbolListActivity.intent(this, SymbolListActivity.MODE_NINE_KEY))
+                },
+                ui.link(R.string.common_symbols_title, commonSymbolsSummary(settings), R.string.common_symbols_note) {
+                    startActivity(SymbolListActivity.intent(this, SymbolListActivity.MODE_COMMON))
+                },
+                ui.toggle(R.string.enter_sends_message_title, R.string.enter_sends_message_note, settings.enterSendsMessage) {
+                    prefs.edit().putBoolean(Settings.KEY_ENTER_SENDS_MESSAGE, it).apply()
+                },
             ),
             ui.group(
                 R.string.section_gestures,
@@ -52,6 +65,9 @@ class KeyboardSettingsActivity : PageActivity() {
                 },
                 ui.toggle(R.string.flick_symbols_title, R.string.flick_symbols_note, settings.flickSymbols) {
                     prefs.edit().putBoolean(Settings.KEY_FLICK_SYMBOLS, it).apply()
+                },
+                ui.toggle(R.string.flick_down_edit_title, R.string.flick_down_edit_note, settings.flickDownEdit) {
+                    prefs.edit().putBoolean(Settings.KEY_FLICK_DOWN_EDIT, it).apply()
                 },
                 ui.toggle(R.string.long_press_upper_title, R.string.long_press_upper_note, settings.longPressUpper) {
                     prefs.edit().putBoolean(Settings.KEY_LONG_PRESS_UPPER, it).apply()
@@ -145,9 +161,31 @@ class KeyboardSettingsActivity : PageActivity() {
         }
     }
 
-    /** 符号面板的排法：默认一套不动，另一套改了几个键的位置（见 [Settings.Arrangement]），键盘功能面板里也能切。 */
+    private fun nineKeyPunctSummary(settings: Settings): String {
+        val items = SymbolListStore.parseJson(settings.nineKeyPunct)
+        return if (items.isEmpty()) {
+            getString(R.string.symbol_summary_default)
+        } else {
+            items.take(4).joinToString("")
+        }
+    }
+
+    private fun commonSymbolsSummary(settings: Settings): String {
+        val items = SymbolListStore.parseJson(settings.commonSymbols)
+        return when {
+            items.isNotEmpty() -> getString(R.string.symbol_summary_custom_count, items.size)
+            settings.pinCommonSymbols -> getString(R.string.symbol_summary_pinned)
+            else -> getString(R.string.symbol_summary_auto)
+        }
+    }
+
+    /** 面板常用手排布：默认 / 左手便捷 / 右手便捷（见 [Settings.Arrangement]），键盘功能面板里也能切。 */
     private fun arrangementPicker(settings: Settings): View {
-        val names = listOf(R.string.arrangement_standard, R.string.arrangement_left_thumb).map(::getString)
+        val names = listOf(
+            R.string.arrangement_standard,
+            R.string.arrangement_left_thumb,
+            R.string.arrangement_right_thumb,
+        ).map(::getString)
         val selected = settings.arrangement.ordinal
         return ui.picker(R.string.arrangement_title, names[selected], names, selected, R.string.arrangement_note) {
             prefs.edit().putString(Settings.KEY_ARRANGEMENT, Settings.Arrangement.entries[it].name).apply()

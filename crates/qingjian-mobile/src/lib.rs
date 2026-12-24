@@ -14,10 +14,12 @@ mod gesture;
 pub mod host;
 mod keyboard;
 mod layout;
+mod overlays;
 mod panel;
 mod session;
 mod surface;
 mod theme;
+pub mod top_bar;
 
 #[cfg(test)]
 mod tests;
@@ -29,12 +31,18 @@ pub use gesture::{GestureConfig, ShiftState, TouchOutcome};
 pub use keyboard::MobileKeyboard;
 pub use layout::{
     CandidateSlot, KeyAction, KeySlot, KeyStyle, KeyboardLayout, KeyboardMode, LayoutSpec,
-    STRIP_HEIGHT_PT, SideSlot, SurfaceMetrics,
+    STRIP_HEIGHT_PT, SideSlot, SurfaceMetrics, ThumbSide,
 };
-pub use panel::{ActivePanel, CatalogKind, QuickToggles, ToolbarAction, ToolbarTool};
+pub use panel::{
+    ActivePanel, CatalogKind, MAX_COMMON_SYMBOL_ITEMS, MAX_NINE_KEY_PUNCT_ITEMS, QuickToggles,
+    ToolbarAction, ToolbarTool, parse_symbol_list, symbol_presets_json,
+};
 pub use session::{
     CursorDirection, DisplayCandidate, EditAction, InputLanguage, InputSession, MobileOptions,
     ShellCommand, assemble_mobile_engine,
 };
 pub use surface::{KeyboardSurface, SurfaceFrame};
 pub use theme::MobilePalette;
+pub use top_bar::{
+    CLIP_EDITOR_HEIGHT_PT, PHRASE_EDITOR_HEIGHT_PT, TRANSLATE_BAR_HEIGHT_PT, TopBar,
+};

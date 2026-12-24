@@ -2,11 +2,11 @@ package app.qingjian.inputmethod.service
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.view.KeyEvent
 import android.widget.Toast
 import app.qingjian.inputmethod.R
 import app.qingjian.inputmethod.clipboard.sync.ClipboardSync
-import app.qingjian.inputmethod.core.store.ClipboardStore
 import app.qingjian.inputmethod.keyboard.RustKeyboardView
 import app.qingjian.inputmethod.keyboard.applyDeleteDragStep
 import app.qingjian.inputmethod.keyboard.applyDeleteLine
@@ -14,6 +14,7 @@ import app.qingjian.inputmethod.keyboard.applyDeleteWord
 import app.qingjian.inputmethod.keyboard.finishDeleteDrag
 import app.qingjian.inputmethod.keyboard.offerUndoClear
 import app.qingjian.inputmethod.keyboard.openClipboardPanel
+import app.qingjian.inputmethod.keyboard.openTranslateBar
 import app.qingjian.inputmethod.keyboard.setBeforeBackspace
 import app.qingjian.inputmethod.panel.CursorMove
 import app.qingjian.inputmethod.panel.PanelKind
@@ -21,6 +22,8 @@ import app.qingjian.inputmethod.service.QingjianInputMethodService.Companion.MAX
 import app.qingjian.inputmethod.service.QingjianInputMethodService.Companion.MAX_RUST_LINE
 import app.qingjian.inputmethod.service.QingjianInputMethodService.Companion.MAX_RUST_WORD
 import app.qingjian.inputmethod.settings.Settings
+import app.qingjian.inputmethod.settings.page.CloudSettingsActivity
+import app.qingjian.inputmethod.translate.TranslateLanguage
 
 /** 自绘键盘回调到输入法服务：上屏、删除、光标、组句文字、设置写回、面板与宿主跳转。 */
 internal class RustKeyboardHost(private val service: QingjianInputMethodService) : RustKeyboardView.Host {
@@ -94,7 +97,7 @@ internal class RustKeyboardHost(private val service: QingjianInputMethodService)
     override fun onNewline() {
         if (service.editor != null) {
             service.sendKey(KeyEvent.KEYCODE_ENTER)
-        } else if (!service.sendDefaultEditorAction(true)) {
+        } else if (!service.performEditorAction()) {
             service.sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         }
     }
@@ -116,7 +119,20 @@ internal class RustKeyboardHost(private val service: QingjianInputMethodService)
     }
 
     override fun onOpenTranslate() {
-        service.toggleTranslate()
+        if (!service.cloud.sync(translate = true)) {
+            service.needsSetup(
+                service.getString(R.string.translate_needs_setup),
+                CloudSettingsActivity::class.java,
+            )
+            return
+        }
+        val settings = Settings.load(service)
+        val initialSource = TranslateLanguage.of(settings.translateSource, TranslateLanguage.CHINESE)
+        val defaultTarget = TranslateLanguage.of(settings.inputOptions.learningLanguage, TranslateLanguage.ENGLISH)
+            .takeIf { it != initialSource }
+            ?: if (initialSource == TranslateLanguage.CHINESE) TranslateLanguage.ENGLISH else TranslateLanguage.CHINESE
+        val initialTarget = TranslateLanguage.of(settings.translateTarget, defaultTarget)
+        service.rustKeyboard?.openTranslateBar(initialSource.code, initialTarget.code)
     }
 
     override fun onOpenClipboard(phrasesFirst: Boolean) {
@@ -171,27 +187,12 @@ internal class RustKeyboardHost(private val service: QingjianInputMethodService)
         return before to after
     }
 
-    override fun onEditPhrase(index: Int?, group: String) {
-        val phrase = index?.let { idx ->
-            ClipboardStore.phrases(service).phrases.firstOrNull { it.index == idx }
-        }
-        service.editPhrase(phrase, group)
-    }
-
-    override fun onEditClip(index: Int, text: String) {
-        service.editClip(index, text)
-    }
-
     override fun onCommitImage(path: String) {
         service.commitImage(path)
     }
 
     override fun onSaveImage(path: String) {
         service.saveImage(path)
-    }
-
-    override fun onPreviewImage(path: String) {
-        service.showRustImagePreview(path)
     }
 
     override fun onCommitPair(text: String, back: Int) {
@@ -269,8 +270,12 @@ internal class RustKeyboardHost(private val service: QingjianInputMethodService)
         service.connection?.finishComposingText()
     }
 
-    override fun onShowNotice(text: String) {
-        service.toast(text)
+    override fun onNoticeAction(actionId: String) {
+        if (actionId.isEmpty()) return
+        runCatching {
+            val page = Class.forName(actionId)
+            service.startActivity(Intent(service, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     override fun onPrepareBackspace() {
@@ -318,5 +323,13 @@ internal class RustKeyboardHost(private val service: QingjianInputMethodService)
 
     override fun onToggleGameKeyboard() {
         service.game.toggle()
+    }
+
+    override fun onTranslateRequest(seq: Long, source: String, target: String, text: String) {
+        service.rustTranslate.request(seq, source, target, text)
+    }
+
+    override fun onTranslateCancel() {
+        service.rustTranslate.cancel()
     }
 }

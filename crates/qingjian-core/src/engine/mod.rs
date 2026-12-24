@@ -61,7 +61,7 @@ pub use input_log::{
     ChoiceNote, CommitEntry, INPUT_LOG_VERSION, InputLogEntry, InputLogger, InputSource,
     LOGGED_CANDIDATES, NoInputLogger,
 };
-pub use learning::{Forgotten, Learner, NoLearner};
+pub use learning::{Forgotten, Learner, NoLearner, SkippedDelta};
 pub use marked::{AuxSegment, MarkedKind, MarkedSegment};
 pub use mode_keys::{ModeKeys, QUESTION_PREFIX};
 pub use prediction::{
@@ -71,7 +71,7 @@ pub use prediction::{
 
 pub use query::Query;
 pub use raw::RawPreedit;
-pub use rescoring::Wake;
+pub use rescoring::{RESCORE_DEBOUNCE, RESCORE_MAX_WAIT, RESCORE_POLL_INTERVAL, Wake};
 pub use session::EngineSession;
 pub use statistics::{BOOKS, Book, NoUsageMeter, Usage, UsageMeter, UsageSummary, book_scale};
 pub use timings::Timings;
@@ -115,8 +115,15 @@ pub struct Engine {
     /// 剪贴板文本的来源；壳注入，Core 不碰系统接口。缺省什么也读不到。
     clipboard: std::sync::Arc<dyn crate::shortcut::clipboard::Source>,
 
+    /// 随包年号表（启动时由平台用 [`Self::load_reigns`] 读一次）。缺省为空。
+    reigns: Option<crate::shortcut::ReignTable>,
+
+    /// 启用独立日历快捷缩写（`rq` / `sj` / `xq` / `jq` / `jr`，配置 `[general] calendar_shortcuts`，缺省开；双拼 / 注音下这几个缩写是正常音节，不出）。
+    calendar_shortcuts: bool,
+
     /// 单打日历缩写时整组是否压到词前面（配置 `[general] calendar_shortcuts_first`，缺省不压）。
     calendar_group_first: bool,
+
     /// `u` 模式候选旁看不看那行笔顺 / 读音小字（配置 `[general] u_mode_stroke_hint`，缺省看）。
     u_stroke_hint: bool,
 
@@ -152,11 +159,23 @@ pub struct Engine {
     /// 中文标点开着也保持半角的符号（`[general] half_width_symbols`，#893）。
     half_width_symbols: Vec<char>,
 
+    /// 光标前紧挨着数字时 `.` 保持半角（`[general] half_width_period_after_digit`，#1022）。
+    half_width_period_after_digit: bool,
+
     /// 成对符号开关：中文与日文模式一份、英文模式一份（见 [`Self::pair_punctuation`]）。
     pair_punctuation: (bool, bool),
 
-    /// 用户定义的短语，按输入码精确匹配、按权重排在最前。
+    /// 用户定义的短语，按输入码精确匹配、按位置与权重插入候选。
     custom_phrases: Vec<crate::CustomPhrase>,
+
+    /// 启用中的自定义短语按输入码索引（`code -> custom_phrases 下标`），保持 O(1) 查询。
+    custom_phrases_by_code: std::collections::HashMap<String, Vec<usize>>,
+
+    /// 启用中的自定义短语按文本索引（`text -> custom_phrases 下标`），供 `knows_word` O(1) 判定。
+    custom_phrases_by_text: std::collections::HashMap<String, Vec<usize>>,
+
+    /// 可选的中文词条释义表（`简体词条 -> 中文释义`），独立于外语学习译文。
+    chinese_glossary: crate::ChineseGlossary,
 
     /// 屏蔽词：候选文本里含有其中任何一个就整条丢掉。自定义短语不过这一关。
     blocked: Vec<String>,
@@ -345,6 +364,12 @@ pub struct Engine {
     /// 整句转换的格子候选缓存：跨按键复用，学习数据一变就清（见 [`Self::forget_span_cache`]）。
     span_cache: std::cell::RefCell<sentence::SpanCache>,
 
+    /// 双拼简拼/混拼 DAG 专用的格子候选缓存（只查非补充词库与更紧上限，避免与主 [`Self::span_cache`] 混用污染）。
+    abbr_span_cache: std::cell::RefCell<sentence::SpanCache>,
+
+    /// 双拼多读法与最优读法，按键串缓存；整句得分跟着学习数据变，与 [`Self::span_cache`] 一起清。
+    mixed_readings: std::cell::RefCell<setup::mixed_cache::MixedReadings>,
+
     /// 短语级语言模型（知意的三元 n-gram）：选词重排里给整段候选打 ln P，没接时用二元模型逐词累加。
     phrase_model: Option<std::sync::Arc<dyn sentence::PhraseModel>>,
 
@@ -381,6 +406,9 @@ pub struct Engine {
 
     /// 双拼方案下同时接受全拼（以及同一输入里两种打法的混用），见 [`crate::shuangpin`] 的混输一节。
     shuangpin_full_pinyin: bool,
+
+    /// 双拼方案下始终允许简拼（#1324）：即使输入能完整解成双拼，也让单键声母/零声母简拼与完整双拼混合切分并参与竞争。
+    shuangpin_abbreviation: bool,
 
     /// 注音模式开关，開著時緩衝區裡是注音大千鍵位，查詞前先解成拼音（見 [`crate::zhuyin`]）。
     zhuyin: bool,
@@ -594,8 +622,11 @@ const CHOICE_SENTENCE_CANDIDATES: usize = 16;
 /// 结构上打平的切分（`shang ou` / `shan gou`）最多比几种，见 [`Engine::sentence_segmentation`]。
 const TIED_SEGMENTATIONS: usize = 3;
 
-/// 短于这么多音节的不给备选整句：那时候选表里的词级候选比另一种读法有用。
-const ALTERNATE_MIN_SYLLABLES: usize = 4;
+/// 短于这么多音节的不给备选整句：1–2 音节词级候选已够用；3 音节起放开多路径与知意/通变重排。
+const ALTERNATE_MIN_SYLLABLES: usize = 3;
+
+/// 静态备选整句相对首条整句的最大允许分差（nat）：落后超过该阈值的强拼路径不挤占词级候选。
+const STATIC_ALTERNATE_SCORE_MARGIN: f64 = 4.5;
 
 /// 短于这么多字母的不让模型直接生成整句：那么短的输入词级候选够用，生成的几十毫秒不值。
 const MIN_GENERATED_LETTERS: usize = 6;
@@ -634,6 +665,8 @@ impl Engine {
             aux_weighting: false,
             v_clipboard_cb: false,
             clipboard: std::sync::Arc::new(crate::shortcut::clipboard::NoClipboard),
+            reigns: None,
+            calendar_shortcuts: true,
             calendar_group_first: false,
             learner: learning::MutedLearner::new(Box::new(NoLearner)),
             composition: Composition::default(),
@@ -642,8 +675,12 @@ impl Engine {
             punctuation: Punctuation::default(),
             full_width_punctuation: true,
             half_width_symbols: Vec::new(),
+            half_width_period_after_digit: true,
             pair_punctuation: (true, false),
             custom_phrases: Vec::new(),
+            custom_phrases_by_code: std::collections::HashMap::new(),
+            custom_phrases_by_text: std::collections::HashMap::new(),
+            chinese_glossary: crate::ChineseGlossary::new(),
             blocked: Vec::new(),
             contacts: None,
             english_in_chinese: true,
@@ -674,6 +711,8 @@ impl Engine {
             neural_context: RESCORE_CONTEXT_CHARS,
             correction_cache: std::cell::RefCell::new(None),
             span_cache: std::cell::RefCell::new(sentence::SpanCache::default()),
+            abbr_span_cache: std::cell::RefCell::new(sentence::SpanCache::default()),
+            mixed_readings: std::cell::RefCell::default(),
             phrase_model: None,
             recent_commits: Vec::new(),
             recent_picks: choice::RecentPicks::default(),
@@ -717,6 +756,7 @@ impl Engine {
             shuangpin_raw_preedit: false,
             shuangpin_raw_window: false,
             shuangpin_full_pinyin: false,
+            shuangpin_abbreviation: false,
             zhuyin: false,
             nine_key: false,
             keypad: Keypad::Nine,

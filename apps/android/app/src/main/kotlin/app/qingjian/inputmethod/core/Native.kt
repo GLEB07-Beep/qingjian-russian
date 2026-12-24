@@ -377,13 +377,27 @@ internal object Native {
         keepChinese: Boolean,
     ): Boolean
 
+    external fun mobileSetFlickDownEdit(handle: Long, enabled: Boolean)
+
     external fun mobileSetLayoutPrefs(
         handle: Long,
-        leftThumb: Boolean,
+        thumbSide: Int,
         longPressUpper: Boolean,
     )
 
+    external fun mobileSetShowPeriodKey(handle: Long, enabled: Boolean)
+
     external fun mobileSetToolbar(handle: Long, csv: String?)
+
+    external fun mobileSetSymbolPrefs(
+        handle: Long,
+        nineKeyPunct: String?,
+        commonSymbols: String?,
+        pinCommonSymbols: Boolean,
+    )
+
+    /** 符号自定义页的缺省内容、快捷添加候选与上限，JSON 对象 `{nine_key, common}`。 */
+    external fun symbolPresetsJson(): String
 
     external fun mobileSetQuickToggles(
         handle: Long,
@@ -434,6 +448,16 @@ internal object Native {
     external fun mobileHasOpenPanel(handle: Long): Boolean
 
     external fun mobileClosePanel(handle: Long): Boolean
+
+    external fun mobileHasTopBar(handle: Long): Boolean
+
+    external fun mobileOpenTranslateBar(handle: Long, source: String, target: String): Boolean
+
+    external fun mobileCloseTopBar(handle: Long, confirmTranslate: Boolean): Boolean
+
+    external fun mobileSetTranslateResult(handle: Long, seq: Long, translated: String): Boolean
+
+    external fun mobileSetTranslateError(handle: Long, seq: Long, message: String): Boolean
 
     external fun mobileOpenClipboardPanel(handle: Long, phrasesFirst: Boolean)
 
@@ -487,7 +511,29 @@ internal object Native {
 
     external fun mobileSetCodeHighlight(handle: Long, enabled: Boolean)
 
-    external fun mobileClipboardImagesJson(handle: Long): String?
+    external fun mobileShowNotice(
+        handle: Long,
+        message: String,
+        actionId: String,
+        durationMs: Long,
+        nowMs: Long,
+    ): Long
+
+    external fun mobileHideNotice(handle: Long): Boolean
+
+    external fun mobileHasNotice(handle: Long): Boolean
+
+    external fun mobileTriggerSyncNeon(
+        handle: Long,
+        phase: String,
+        speedBytesPerSec: Long,
+        animated: Boolean,
+        nowMs: Long,
+    ): Long
+
+    external fun mobileCloseImagePreview(handle: Long): Boolean
+
+    external fun mobileHasImagePreview(handle: Long): Boolean
 
     external fun mobileCommitVoice(handle: Long, text: String): String?
 

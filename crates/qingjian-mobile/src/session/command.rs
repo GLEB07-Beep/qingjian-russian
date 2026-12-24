@@ -82,32 +82,11 @@ pub enum ShellCommand {
         hide: bool,
     },
 
-    /// 打开浮层常用语编辑器（`index = None` 表示新增，`Some(i)` 表示编辑第 `i` 条）。
-    EditPhrase {
-        /// 常用语全局索引（`None` 为新增）。
-        index: Option<usize>,
-
-        /// 当前所属分组名。
-        group: String,
-    },
-
-    /// 打开浮层剪贴板条目编辑器。
-    EditClip {
-        /// 剪贴板列表下标。
-        index: usize,
-
-        /// 当前原文。
-        text: String,
-    },
-
     /// 提交剪贴板图片到输入框（输入框不收图片时放回系统剪贴板）。
     CommitImage(String),
 
     /// 将剪贴板图片保存到系统相册。
     SaveImage(String),
-
-    /// 长按剪贴板图片卡片，请求宿主展示全屏图片预览（返回 / 保存相册 / 发送）。
-    PreviewImage(String),
 
     /// 成对符号自动补右半边：上屏 `text` 并将光标左移 `back` 个字符落入中间。
     CommitPair {
@@ -150,4 +129,28 @@ pub enum ShellCommand {
 
     /// 删除键左拖在非组句态松手结算（宿主读取当前光标前正文调用 `finish_delete_drag` 挂净删除「撤销」）。
     EndDeleteDrag,
+
+    /// 顶部浮条（常用语编辑条 / 快捷翻译条）逻辑高度变化（点；`0` 表示已收起），宿主据此调整视图总高。
+    TopBarHeightChanged(u32),
+
+    /// 快捷翻译条停顿防抖到期，请求宿主按当前云端配置发送一次翻译。
+    TranslateRequest {
+        /// 递增请求序号（回传结果/失败时带回用于丢弃过期回包）。
+        seq: u64,
+        /// 待翻译原文。
+        text: String,
+        /// 源语种代码（`zh`/`en`/`ja`/`es`/`vi`/`de`）。
+        source: String,
+        /// 目标语种代码。
+        target: String,
+    },
+
+    /// 快捷翻译条清空原文、取消或关闭时请求宿主作废在途翻译请求。
+    TranslateCancel,
+
+    /// 点击带动作的顶部提示条，回传宿主登记的 `action_id`（如打开对应设置页）。
+    NoticeAction(String),
+
+    /// 用户点击自绘验证码胶囊并上屏后，通知宿主将该验证码标记为已消费。
+    OtpConsumed(String),
 }

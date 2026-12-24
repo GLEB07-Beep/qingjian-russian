@@ -1,8 +1,7 @@
 //! 按键分派用的虚拟键码与字符解析。
 
-use qingjian_platform::MAX_PAGE_SIZE;
-use qingjian_platform::SwitchKeys;
-use qingjian_platform::protocol::KeyEvent;
+use qingjian_platform::protocol::{KeyEvent, KeyModifiers};
+use qingjian_platform::{KeyCombo, MAX_PAGE_SIZE, SwitchKeys};
 
 pub(crate) const BACK: u32 = 0x08;
 pub(crate) const DELETE: u32 = 0x2E;
@@ -20,6 +19,14 @@ pub(crate) const LEFT: u32 = 0x25;
 pub(crate) const UP: u32 = 0x26;
 pub(crate) const RIGHT: u32 = 0x27;
 pub(crate) const DOWN: u32 = 0x28;
+
+/// 没在组句时会让光标离开原处的功能键：方向键、翻页、Home / End、Tab 与向后删除。
+pub(crate) fn moves_caret(vk: u32) -> bool {
+    matches!(
+        vk,
+        TAB | PRIOR | NEXT | END | HOME | LEFT | UP | RIGHT | DOWN | DELETE
+    )
+}
 
 /// 翻页键对 `(上一页, 下一页)`：返回 -1 / +1。
 pub(crate) fn page_key(event: &KeyEvent, page_keys: (char, char)) -> Option<isize> {
@@ -86,6 +93,20 @@ pub(crate) fn switch_tap(keys: SwitchKeys, event: &KeyEvent) -> Option<u32> {
     tap.then_some(event.virtual_key)
 }
 
+/// 事件自带的修饰键状态里，正按着且配置为单击切换键的修饰键。
+/// 普通键按下时若已带该修饰键，说明切换键的按下事件还没被处理（同批事件乱序），随后的切换键按下不算单击。
+pub(crate) fn pressed_switch_modifier(keys: SwitchKeys, event: &KeyEvent) -> Option<u32> {
+    let modifiers = event.modifiers;
+    if keys.shift && modifiers.shift && !modifiers.has_command_key() {
+        Some(SHIFT)
+    } else if keys.control && modifiers.ctrl && !modifiers.shift && !modifiers.alt && !modifiers.win
+    {
+        Some(CONTROL)
+    } else {
+        None
+    }
+}
+
 /// Ctrl + Alt + Space，不带 Shift / Win。
 pub(crate) fn is_ctrl_alt_space(event: &KeyEvent) -> bool {
     let modifiers = event.modifiers;
@@ -94,6 +115,40 @@ pub(crate) fn is_ctrl_alt_space(event: &KeyEvent) -> bool {
         && modifiers.alt
         && !modifiers.shift
         && !modifiers.win
+}
+
+/// `event` 是否命中以词定字组合键（原组合取首字，叠 Shift 取末字）。
+///
+/// Linux 前端把 ASCII 字母原样放进 `virtual_key`（小写 `'a'..='o'` 与小键盘 `0x61..=0x6F` 重叠），
+/// Shift + 数字在前端已折回主键盘键码 `0x30..=0x39`、`character` 仍保留 `!@#`，
+/// 句号键 `0x2E` 则与 Delete 冲突；这里按配置键类型分开比对，避开这三处歧义。
+pub(crate) fn matches_pick_char(combo: KeyCombo, event: &KeyEvent) -> bool {
+    let plain: KeyModifiers = combo.modifiers.into();
+    let shifted = KeyModifiers {
+        shift: true,
+        ..plain
+    };
+    let chord = event.modifiers.chord();
+    if chord != plain && chord != shifted {
+        return false;
+    }
+    if combo.key.is_ascii_alphabetic() {
+        match event.character.filter(|c| !c.is_control()) {
+            Some(c) => c.eq_ignore_ascii_case(&combo.key),
+            None => event.virtual_key == combo.key.to_ascii_uppercase() as u32,
+        }
+    } else if combo.key.is_ascii_digit() {
+        event.virtual_key == combo.key as u32
+    } else if combo.key == '.' {
+        match event.character.filter(|c| !c.is_control()) {
+            Some('.') => true,
+            Some('>') => event.modifiers.shift,
+            Some(_) => false,
+            None => event.virtual_key == 0xBE,
+        }
+    } else {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -153,5 +208,93 @@ mod tests {
             let event = KeyEvent::new(vk, Some(ch), Default::default());
             assert!(is_keypad(&event), "0x{vk:x} ({ch}) 应判为小键盘");
         }
+    }
+
+    #[test]
+    fn pick_char_matching_handles_linux_letters_digits_and_period() {
+        use super::matches_pick_char;
+        use qingjian_platform::protocol::KeyModifiers;
+        use qingjian_platform::{KeyCombo, Modifiers};
+
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctrl_shift = KeyModifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        let ctrl_alt = KeyModifiers {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
+
+        let letter = KeyCombo {
+            modifiers: Modifiers::CONTROL,
+            key: 'e',
+        };
+        assert!(matches_pick_char(
+            letter,
+            &KeyEvent::new('e' as u32, Some('e'), ctrl)
+        ));
+        assert!(matches_pick_char(
+            letter,
+            &KeyEvent::new('E' as u32, Some('E'), ctrl_shift)
+        ));
+        assert!(matches_pick_char(
+            letter,
+            &KeyEvent::new('E' as u32, Some('E'), KeyModifiers { caps: true, ..ctrl })
+        ));
+        assert!(matches_pick_char(
+            letter,
+            &KeyEvent::new('E' as u32, None, ctrl)
+        ));
+        assert!(!matches_pick_char(
+            letter,
+            &KeyEvent::new('e' as u32, Some('e'), ctrl_alt)
+        ));
+        // 小键盘 KP_1（0x61）带字符 '1'，不能误命中字母 'a'（0x61）
+        let letter_a = KeyCombo {
+            modifiers: Modifiers::CONTROL,
+            key: 'a',
+        };
+        assert!(!matches_pick_char(
+            letter_a,
+            &KeyEvent::new(0x61, Some('1'), ctrl)
+        ));
+
+        let digit = KeyCombo {
+            modifiers: Modifiers::CONTROL,
+            key: '1',
+        };
+        assert!(matches_pick_char(
+            digit,
+            &KeyEvent::new(0x31, Some('1'), ctrl)
+        ));
+        assert!(matches_pick_char(
+            digit,
+            &KeyEvent::new(0x31, Some('!'), ctrl_shift)
+        ));
+        assert!(!matches_pick_char(
+            digit,
+            &KeyEvent::new(0x61, Some('1'), ctrl)
+        ));
+
+        let period = KeyCombo {
+            modifiers: Modifiers::CONTROL,
+            key: '.',
+        };
+        assert!(matches_pick_char(
+            period,
+            &KeyEvent::new(0x2E, Some('.'), ctrl)
+        ));
+        assert!(matches_pick_char(
+            period,
+            &KeyEvent::new('>' as u32, Some('>'), ctrl_shift)
+        ));
+        // Delete 的键码也是 0x2E，但 character 为 None，不能误命中句号
+        assert!(!matches_pick_char(period, &KeyEvent::new(0x2E, None, ctrl)));
     }
 }

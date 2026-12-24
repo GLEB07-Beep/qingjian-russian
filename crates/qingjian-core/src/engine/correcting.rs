@@ -2,7 +2,7 @@
 
 use crate::engine::Learner;
 use crate::engine::keys::reads_as_typed;
-use crate::shuangpin::Layout;
+use crate::shuangpin::{Layout, shuangpin_adjacent};
 use crate::{Correction, Engine, correction, parser};
 
 impl Engine {
@@ -50,8 +50,8 @@ impl Engine {
         {
             return None;
         }
-        // 双拼同时接受全拼时，整段已是合法完整全拼就不纠
-        if self.shuangpin_full_pinyin && self.is_fully_segmentable(scope) {
+        // 双拼同时接受全拼时，整段已是合法完整全拼或双拼+全拼混输就不纠
+        if self.shuangpin_full_pinyin && self.shuangpin_mixed_is_complete(scope) {
             return None;
         }
         let orig = layout.decode_fuzzy(scope, &self.fuzzy);
@@ -183,13 +183,33 @@ impl Engine {
             }
         }
         let (_, undiscounted, found) = best?;
-        // 退化为纯声母简拼时，只有纠正后明显胜过原简拼读法才纠；断尾输入则无原样整句得分，直接救活
+        // 退化为纯声母简拼或断尾可由高质量简拼/混拼救活（如 `vgrm` / `zgrm` → 中国人民）时，
+        // 只有纠正后明显胜过原简拼读法才纠；真正敲错且无可靠简拼词句的断尾（`kdaf`/`kdfq`）直接救活
         if pure_initials {
             let raw_score = orig
                 .segmentation()
                 .and_then(|seg| self.convert_sentence(&seg.patterns(), false))
                 .filter(|conversion| !conversion.has_placeholder())
                 .map(|conversion| conversion.score);
+            if raw_score.is_some_and(|raw| undiscounted <= raw) {
+                return None;
+            }
+        } else {
+            let rescue = self.shuangpin_abbr_readings(scope, &[], true);
+            let raw_score = rescue.into_iter().find_map(|(decoded, _)| {
+                let seg = decoded.segmentation()?;
+                // 关闭「始终允许简拼」时，仅当断尾输入本身就是纯简拼词（如 `vgrm`/`zgrm` → 中国人民）
+                // 才与断尾纠错比分；带完整双拼的混拼（如 `kdaf`/`kdfq`）让位给 1 步换位/邻键纠错
+                if !self.shuangpin_abbreviation
+                    && seg.syllables.iter().any(|syllable| syllable.complete)
+                {
+                    return None;
+                }
+                let penalty = crate::engine::query::shuangpin_abbr_reading_penalty(&seg, false);
+                self.convert_sentence(&seg.patterns(), false)
+                    .filter(|conversion| !conversion.has_placeholder())
+                    .map(|conversion| conversion.score - penalty)
+            });
             if raw_score.is_some_and(|raw| undiscounted <= raw) {
                 return None;
             }
@@ -302,9 +322,27 @@ impl Engine {
             );
             return None;
         }
+        // 与明确命中的句末英文词（如 `kanyixiacode`、`wodecode`）比分时，键盘上相距较远的非邻键替换
+        // （如 `c → w`）物理上极难误触，额外扣分，避免常用词组把句末英文词劫持掉。
+        const NON_ADJACENT_SUB_AGAINST_ENGLISH: f64 = 3.0;
+        let non_adjacent_sub = match found.edit {
+            correction::Edit::Substitute { index, from } => found
+                .corrected
+                .as_bytes()
+                .get(index)
+                .map(|&b| char::from(b))
+                .is_some_and(|to| !correction::typo::adjacent(from, to)),
+            _ => false,
+        };
+        let comparable_correction = static_score
+            - if non_adjacent_sub {
+                NON_ADJACENT_SUB_AGAINST_ENGLISH
+            } else {
+                0.0
+            };
         if self
             .mixed_score_against_correction(scope)
-            .is_some_and(|mixed| mixed > static_score)
+            .is_some_and(|mixed| mixed > comparable_correction)
         {
             return None;
         }
@@ -317,15 +355,4 @@ impl Engine {
         );
         Some(found)
     }
-}
-
-/// QWERTY 物理邻键（补上微软 / 搜狗双拼 `;` 键与其相邻的 `l` / `p`）。
-fn shuangpin_adjacent(a: char, b: char) -> bool {
-    if a == ';' {
-        return matches!(b, 'l' | 'p');
-    }
-    if b == ';' {
-        return matches!(a, 'l' | 'p');
-    }
-    correction::typo::adjacent(a, b)
 }
