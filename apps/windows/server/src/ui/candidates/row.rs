@@ -115,6 +115,7 @@ mod tests {
                 }],
             )),
             aux_code: None,
+            comment: None,
         };
         let row = from_candidate(0, &candidate, false, true);
         assert_eq!(row.index, "1");
@@ -148,6 +149,7 @@ mod tests {
                 }],
             )),
             aux_code: None,
+            comment: None,
         };
         let row = from_candidate(0, &candidate, false, true);
         assert_eq!(row.annotation, vec![("привет".to_string(), Tone::Gloss)]);

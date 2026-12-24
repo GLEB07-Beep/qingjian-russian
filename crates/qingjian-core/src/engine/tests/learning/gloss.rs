@@ -344,6 +344,7 @@ fn annotate_populates_level_badge_from_vocabulary_tracker() {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             },
             Candidate {
                 text: "女孩".into(),
@@ -352,6 +353,7 @@ fn annotate_populates_level_badge_from_vocabulary_tracker() {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             },
             Candidate {
                 text: "未知".into(),
@@ -360,6 +362,7 @@ fn annotate_populates_level_badge_from_vocabulary_tracker() {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             },
         ],
     };
