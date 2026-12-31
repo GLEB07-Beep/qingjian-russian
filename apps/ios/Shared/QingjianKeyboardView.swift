@@ -84,6 +84,28 @@ final class QingjianKeyboardView: UIView {
         traitCollection.verticalSizeClass == .compact
     }
 
+    /// 预期自绘键盘画布高度（不含调试 HUD），与 `KeyboardViewController` / `HomeViewController` 保持同一公式。
+    var expectedSurfaceHeightPt: CGFloat {
+        SharedStore.keyboardHeightPt(
+            heightPercent: currentHeightPercent,
+            includeHud: false,
+            compactHeight: isCompactHeight
+        ) + cachedExtraTopHeightPt
+    }
+
+    /// 实际用于 Rust 排版与 `surfaceLayer` 布局的画布高度。
+    /// 键盘刚弹出或被系统弹窗遮挡时，扩展根视图可能暂时是整屏高，照此排版键帽会被拉长、帧缓冲成倍变大，
+    /// 所以明显超出预期高度时按预期值算。
+    var effectiveSurfaceHeightPt: CGFloat {
+        let raw = max(0.0, bounds.height - surfaceTopOffsetPt)
+        guard raw > 10.0 else { return raw }
+        let expected = expectedSurfaceHeightPt
+        if raw > expected + 24.0 {
+            return expected
+        }
+        return raw
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         commonInit()
@@ -140,7 +162,7 @@ final class QingjianKeyboardView: UIView {
         self.isTraditional = traditional ?? SharedStore.traditional
         self.currentHeightPercent = SharedStore.heightPercent
         self.hapticEnabled = SharedStore.haptic
-        if handle == nil, bounds.width > 10, (bounds.height - surfaceTopOffsetPt) > 10 {
+        if handle == nil, bounds.width > 10, effectiveSurfaceHeightPt > 10 {
             acquireRustHandle()
             return
         }
@@ -163,13 +185,19 @@ final class QingjianKeyboardView: UIView {
             lastMarkedPreedit = ""
             delegate?.keyboardClearMarkedText(self)
         }
-        clearSurfaceLayer()
         cachedA11yElements.removeAll(keepingCapacity: false)
         a11yDirty = true
         if let h = handle {
             qj_mobile_reset(h)
         }
+        // 收起浮条会重新布局并重画一帧，放在释放之前，否则帧缓冲又被分配回来
         applyExtraTopHeight(0.0)
+        // 图层零拷贝引用帧缓冲，先断开再释放
+        clearSurfaceLayer()
+        if let h = handle {
+            // 收起后进程仍常驻，可重建的底图、帧缓冲与文字缓存不留着，免得逼近系统给扩展的内存上限
+            qj_mobile_memory_warning(h)
+        }
         MemoryProbe.reclaimMallocCaches()
     }
 
@@ -236,6 +264,18 @@ final class QingjianKeyboardView: UIView {
         CATransaction.flush()
     }
 
+    func layoutSurfaceLayer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surfaceLayer.frame = CGRect(
+            x: 0,
+            y: surfaceTopOffsetPt,
+            width: bounds.width,
+            height: effectiveSurfaceHeightPt
+        )
+        CATransaction.commit()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let hudH = hudHeightPt
@@ -244,14 +284,9 @@ final class QingjianKeyboardView: UIView {
         hudLabel.frame = hudBar.bounds.insetBy(dx: 6, dy: 0)
         #endif
 
-        let topOff = surfaceTopOffsetPt
-        let kbHeight = bounds.height - topOff
-        guard bounds.width > 10, kbHeight > 10 else { return }
+        guard bounds.width > 10, effectiveSurfaceHeightPt > 10 else { return }
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        surfaceLayer.frame = CGRect(x: 0, y: topOff, width: bounds.width, height: kbHeight)
-        CATransaction.commit()
+        layoutSurfaceLayer()
 
         if handle == nil {
             acquireRustHandle()

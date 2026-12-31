@@ -25,7 +25,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::{NSProcessInfo, NSRect, NSString};
 use qingjian_core::{
-    Candidate, CandidateKind, Cell, CloudWord, EmojiTable, Engine, FuzzyRules, Language, ModeKeys,
+    Candidate, CandidateKind, CloudWord, EmojiTable, Engine, FuzzyRules, Language, ModeKeys,
     NoGlossFiller, NoInputLogger, NoPredictor, NoTranslator, Prediction, Sense, TelexComposer,
     Translation, Translator,
 };
@@ -49,7 +49,7 @@ use qingjian_translate::{
 
 use crate::app::BundleInfo;
 use crate::app::{Settings, logging, paths};
-use crate::candidates::{CandidateWindow, Frame, Preedit, Row};
+use crate::candidates::{CandidateWindow, Preedit};
 use crate::error::HostError;
 use crate::menubar::{InputMenu, MenuAction, ModeIndicator};
 use crate::preferences::{PreferencesWindow, Setting, SettingValue, UpdateStatus};
@@ -98,7 +98,7 @@ pub struct Host {
     /// 越南语候选的中文释义：个人模型译词优先，随包反向词库兜底。
     pub vietnamese_glossary: Option<LayeredTranslator>,
 
-    /// 中 / 英与大小写切换时右上角一闪而过的提示。
+    /// 中 / 英与大小写切换时一闪而过的提示。
     pub osd: ModeOsd,
 
     /// 当前应用显示在屏幕上的窗口里最高的层级；应用自己报的够高、不用查时为 `None`。
@@ -115,9 +115,6 @@ pub struct Host {
 
     /// 内置主题与用户主题目录里的主题；激活期间随配置定时器一起看目录有没有变。
     pub themes: qingjian_render::ThemeLibrary,
-
-    /// 上次把学习数据落盘的时间；激活期间的定时器按 [`LEARNING_FLUSH_INTERVAL`] 再刷一次。
-    pub last_flush: std::time::Instant,
 
     /// 当前 Predictor 是按哪份 `[predict]` 建的；配置没变就不重建（重建会起新线程、丢缓存）。
     applied_predict: PredictConfig,
@@ -145,9 +142,6 @@ pub struct Host {
 
     /// 用户自定义中文词条释义表 `chinese-gloss.tsv` 的上次修改时间。
     chinese_gloss_mtime: Option<std::time::SystemTime>,
-
-    /// 候选词后面带上辅码（配置 `[general] aux_code_show`）。
-    pub aux_code_show: bool,
 
     /// 偏好设置「词库」页显示的列表，勾选框 / 移除按钮的下标对着它。
     dictionary_list: Vec<DictionaryInfo>,
@@ -328,9 +322,6 @@ pub struct Host {
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
 }
-
-/// 激活期间学习数据最多隔这么久落一次盘。
-const LEARNING_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// 检查更新的结果文件名，与学习数据同目录（见 `qingjian-update::UpdateState`）。
 const UPDATE_STATE_FILE: &str = "update.json";

@@ -1,0 +1,246 @@
+//! Android 宿主 App 的检查更新：复用 `qingjian-update` 下载并验签 `releases.json`，
+//! 状态落在学习数据目录下的 `update.json`；只在宿主 App 调用，输入法服务进程不查更新。
+
+use std::path::{Path, PathBuf};
+
+use qingjian_update::{
+    Available, Channel, CheckConfig, Checker, DOWNLOAD_URL, Mirror, UpdateState, short_note,
+};
+use serde::Serialize;
+
+const STATE_FILE: &str = "update.json";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateMirror {
+    pub name: String,
+    pub url: String,
+}
+
+impl From<Mirror> for UpdateMirror {
+    fn from(mirror: Mirror) -> Self {
+        Self {
+            name: mirror.name,
+            url: mirror.url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub channel: String,
+    pub date: String,
+    pub notes: Vec<String>,
+    /// 优先用 `releases.json` 里匹配当前设备的 APK 下载链接；空时回退官网下载页。
+    pub url: String,
+    pub mirrors: Vec<UpdateMirror>,
+}
+
+impl From<Available> for UpdateInfo {
+    fn from(found: Available) -> Self {
+        let notes = found
+            .notes_for("android")
+            .into_iter()
+            .take(NOTES)
+            .map(|line| short_note(line, NOTE_CHARS))
+            .collect();
+        let url = if found.url.starts_with("https://") {
+            found.url
+        } else {
+            DOWNLOAD_URL.to_owned()
+        };
+        let mirrors = found
+            .mirrors
+            .into_iter()
+            .filter(|mirror| mirror.url.starts_with("https://"))
+            .map(UpdateMirror::from)
+            .collect();
+        Self {
+            version: found.version,
+            channel: found.channel,
+            date: found.date,
+            notes,
+            url,
+            mirrors,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateStatus {
+    pub dev: bool,
+    pub due: bool,
+    pub checked_at: u64,
+    pub available: Option<UpdateInfo>,
+    pub passive_available: Option<UpdateInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateCheckResult {
+    /// `"dev"` / `"available"` / `"latest"` / `"error"`
+    pub status: &'static str,
+    pub available: Option<UpdateInfo>,
+    pub error: Option<String>,
+}
+
+fn state_path(user_dir: &Path) -> PathBuf {
+    user_dir.join(STATE_FILE)
+}
+
+/// 读取本地缓存的检查状态（不联网，主线程可安全调用）。
+pub fn update_status(
+    user_dir: &Path,
+    current_version: &str,
+    auto_check: bool,
+    channel: &str,
+) -> UpdateStatus {
+    let channel = Channel::parse(channel);
+    let config = CheckConfig {
+        check: auto_check,
+        channel,
+    };
+    let dev = Checker::is_dev_version(current_version);
+    let state = UpdateState::load(&state_path(user_dir));
+    let due = auto_check && !dev && state.is_due(channel);
+    let available = Checker::available_in_manual(&state, current_version, config).map(Into::into);
+    let passive_available = Checker::available_in(&state, current_version, config).map(Into::into);
+    UpdateStatus {
+        dev,
+        due,
+        checked_at: state.checked_at,
+        available,
+        passive_available,
+    }
+}
+
+pub fn update_status_json(
+    user_dir: &Path,
+    current_version: &str,
+    auto_check: bool,
+    channel: &str,
+) -> String {
+    serde_json::to_string(&update_status(
+        user_dir,
+        current_version,
+        auto_check,
+        channel,
+    ))
+    .unwrap_or_default()
+}
+
+/// 阻塞检查一次更新并落盘，只能在后台线程调用。
+pub fn check_update(user_dir: &Path, current_version: &str, channel: &str) -> UpdateCheckResult {
+    let config = CheckConfig {
+        check: true,
+        channel: Channel::parse(channel),
+    };
+    match Checker::check_blocking(&state_path(user_dir), current_version, config) {
+        None => UpdateCheckResult {
+            status: "dev",
+            available: None,
+            error: None,
+        },
+        Some(Err(error)) => {
+            tracing::warn!(%error, "update check failed");
+            UpdateCheckResult {
+                status: "error",
+                available: None,
+                error: Some(error.to_string()),
+            }
+        }
+        Some(Ok(state)) => match Checker::available_in_manual(&state, current_version, config) {
+            Some(found) => UpdateCheckResult {
+                status: "available",
+                available: Some(found.into()),
+                error: None,
+            },
+            None => UpdateCheckResult {
+                status: "latest",
+                available: None,
+                error: None,
+            },
+        },
+    }
+}
+
+pub fn check_update_json(user_dir: &Path, current_version: &str, channel: &str) -> String {
+    serde_json::to_string(&check_update(user_dir, current_version, channel)).unwrap_or_default()
+}
+
+/// 「关于」页最多列几条更新日志。
+const NOTES: usize = 3;
+
+/// 一条更新日志在手机上最多留多少字：正式版的条目常有上百字。
+const NOTE_CHARS: usize = 60;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "qingjian-android-update-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn status_filters_channel_auto_check_and_dev_builds() {
+        let dir = temp_dir("filters");
+        let saved = UpdateState {
+            checked_at: u64::MAX / 2,
+            channel: Some(Channel::Beta),
+            available: Some(Available {
+                version: "0.4.3-beta.1".to_owned(),
+                channel: "beta".to_owned(),
+                date: "2026-12-24".to_owned(),
+                notes: vec!["**Android**：支持检查更新".to_owned()],
+                url: "https://github.com/qingjian-team/qingjian/releases/download/android-v0.4.3-beta.1/qingjian-0.4.3-beta.1-android-arm64.apk".to_owned(),
+                package: None,
+                mirrors: vec![Mirror {
+                    name: "夸克网盘".to_owned(),
+                    url: "https://pan.quark.cn/s/demo".to_owned(),
+                }],
+            }),
+        };
+        saved.save(&state_path(&dir)).unwrap();
+
+        // 正式版渠道隐藏测试版，且因上次查的是 beta 需要重查
+        let stable = update_status(&dir, "0.4.2", true, "stable");
+        assert!(!stable.dev);
+        assert!(stable.due);
+        assert!(stable.available.is_none());
+        assert!(stable.passive_available.is_none());
+
+        // 测试版渠道可见，且去掉 Markdown 粗体标记
+        let beta = update_status(&dir, "0.4.2", true, "beta");
+        assert!(!beta.due);
+        let info = beta.available.as_ref().unwrap();
+        assert_eq!(info.version, "0.4.3-beta.1");
+        assert_eq!(info.notes, ["Android：支持检查更新"]);
+        assert!(info.url.ends_with(".apk"));
+        assert_eq!(info.mirrors.len(), 1);
+        assert!(beta.passive_available.is_some());
+
+        // 关闭自动检查：首页被动提示消失，关于页手动结果仍保留
+        let manual_only = update_status(&dir, "0.4.2", false, "beta");
+        assert!(!manual_only.due);
+        assert!(manual_only.available.is_some());
+        assert!(manual_only.passive_available.is_none());
+
+        // 升到新版后旧提示自动消失
+        let upgraded = update_status(&dir, "0.4.3", true, "beta");
+        assert!(upgraded.available.is_none());
+
+        // 开发版不提示也不触发自动检查
+        let dev = update_status(&dir, "0.4.2-dev-1a2b3c4", true, "beta");
+        assert!(dev.dev);
+        assert!(!dev.due);
+        assert!(dev.available.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

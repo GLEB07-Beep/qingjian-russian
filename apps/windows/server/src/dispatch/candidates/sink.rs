@@ -2,7 +2,7 @@
 
 use qingjian_platform::protocol::{Frame, ScreenRect};
 use qingjian_platform::{CandidateRenderer, FontSize};
-use qingjian_render::{HitTarget, Mode};
+use qingjian_render::{HitTarget, Mode, TextWeights, UserFonts};
 
 use crate::dispatch::{KeyHintView, PanelFrame};
 
@@ -12,8 +12,8 @@ pub struct RenderSettings {
     /// 由谁画（`[general] renderer`）。
     pub renderer: CandidateRenderer,
 
-    /// 字族名（`[general] font`），空为系统字体。
-    pub font: String,
+    /// 当前主题选的几处字体（[`qingjian_platform::FontSlot`]）。
+    pub fonts: UserFonts,
 
     /// 主题 id（`[general] theme`，已按旧写法兼容解析）。
     pub theme: String,
@@ -21,8 +21,8 @@ pub struct RenderSettings {
     /// 候选字、译文字号（`[general] candidate_font_size` / `annotation_font_size`），盖过主题。
     pub font_sizes: (FontSize, FontSize),
 
-    /// 候选字字重（`[general] candidate_font_weight`，已取整到 100–900），盖过主题；`None` 用主题的。
-    pub candidate_weight: Option<u16>,
+    /// 候选字与译文的字重（`[general] candidate_font_weight` / `annotation_font_weight`，已取整到 100–900），盖过主题。
+    pub weights: TextWeights,
 
     /// 过渡动画（`[general] animations`）。
     pub animations: bool,
@@ -59,8 +59,10 @@ pub trait CandidateSink: Send {
     /// 弹出系统原生译文编辑框，确认后的文本经 [`CandidateMouse::TranslationEdited`] 回来。
     fn edit_translation(&self, _offset: usize, _current: String) {}
 
-    /// 收起还弹着的右键菜单（敲了键、候选窗收起）。
-    fn close_menu(&self) {}
+    /// 收起还弹着的右键菜单，返回它原来是不是弹着。窗口可以稍后才收，但再调一次必须返回 `false`。
+    fn close_menu(&self) -> bool {
+        false
+    }
 
     /// 候选窗口当前是不是在光标上方倒着排（1 号在最底，9 号在最顶）。
     fn reversed(&self) -> bool {

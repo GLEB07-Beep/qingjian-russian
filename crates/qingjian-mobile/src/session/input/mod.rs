@@ -1,6 +1,7 @@
 //! 移动端输入会话实现：基于 `qingjian-core::Engine`，严格只读 mmap 随包词库与轻量语言模型，
 //! 控制 iOS Keyboard Extension 内存红线。
 
+mod batches;
 mod commit;
 mod config;
 mod delete;
@@ -11,12 +12,12 @@ mod typing;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use qingjian_core::{
-    CandidateList, Engine, Language, RomajiComposer, ShapeDecoder, ShuangpinScheme,
-    SurroundingText, SwipeDecoder, SwipeLexicon, TraditionalVariant,
+    CandidateList, Engine, Language, RomajiComposer, ShapeDecoder, ShuangpinLayout,
+    ShuangpinScheme, SurroundingText, SwipeDecoder, SwipeLexicon, TraditionalVariant,
 };
 
 use crate::layout::KeyboardMode;
@@ -25,7 +26,7 @@ use crate::session::assembly::mounted_sig;
 use crate::session::assembly::packed_or_tsv;
 use crate::session::{DisplayCandidate, InputLanguage};
 
-/// 候选条及展开网格一次最多拉取的候选数量。
+/// 候选条与展开网格一批画多少条候选：每条都要量字宽，整份一起排会拖慢触摸。
 const MAX_CANDIDATES: usize = 60;
 
 /// 上屏后候选条最多展示几个下一词联想（与安卓 `FOLLOW_UP_COUNT` 同值）。
@@ -51,8 +52,14 @@ pub struct InputSession {
     /// 用户学习目录（加载下载的释义表与个人学习文件）。
     user_dir: Option<PathBuf>,
 
-    /// 最新一帧原始候选列表（用于按索引提交）。
+    /// 引擎这次给的全部候选；界面只画其中一批，按界面下标取要走 `shown_candidate`。
     raw_candidates: CandidateList,
+
+    /// 界面正在画第几批（每批 [`MAX_CANDIDATES`] 条），从 0 起。
+    batch: usize,
+
+    /// `raw_candidates` 开头有多少条已标过译文。
+    annotated: usize,
 
     /// 供界面绘制的候选列表。
     display_candidates: Vec<DisplayCandidate>,
@@ -90,16 +97,22 @@ pub struct InputSession {
     /// 繁体开着时选用的字形。
     traditional_variant: TraditionalVariant,
 
-    /// 双拼方案。
-    shuangpin_scheme: ShuangpinScheme,
+    /// 双拼键位表（内置或自定义）。
+    shuangpin_layout: Arc<ShuangpinLayout>,
 
     /// 双拼 preedit 是否显示原始敲入键。
     shuangpin_raw_preedit: bool,
 
-    /// 五笔是否与拼音混输。
+    /// 形码方案 id（默认 `wubi86`，也支持用户目录 `schemes/<id>/` 下的自定义形码方案）。
+    code_scheme_id: String,
+
+    /// 已装载形码码表的文件签名，用于原地更新同名自定义方案时热重载。
+    code_table_sig: Option<MountedFile>,
+
+    /// 形码是否与拼音混输。
     wubi_mixed: bool,
 
-    /// 单用五笔满码空码时是否清屏重起。
+    /// 纯形码满码空码时是否清屏重起。
     wubi_clear_on_empty: bool,
 
     /// 英文模式是否组句给英文词候选（关闭时字母直接上屏）。
@@ -204,6 +217,8 @@ impl InputSession {
             data_dir,
             user_dir,
             raw_candidates: CandidateList::default(),
+            batch: 0,
+            annotated: 0,
             display_candidates: Vec::new(),
             preedit: String::new(),
             preedit_cursor: 0,
@@ -216,8 +231,10 @@ impl InputSession {
             active_mode: KeyboardMode::Qwerty,
             traditional: false,
             traditional_variant: TraditionalVariant::Taiwan,
-            shuangpin_scheme: ShuangpinScheme::Xiaohe,
+            shuangpin_layout: Arc::new(ShuangpinScheme::Xiaohe.layout().clone()),
             shuangpin_raw_preedit: false,
+            code_scheme_id: qingjian_schemes::WUBI86.to_owned(),
+            code_table_sig: None,
             wubi_mixed: false,
             wubi_clear_on_empty: false,
             english_candidates: false,

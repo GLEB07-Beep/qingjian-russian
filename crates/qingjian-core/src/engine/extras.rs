@@ -1,14 +1,27 @@
 //! 附加候选：日期时间等快捷项、中英混输的英文词与补全、emoji 与颜文字、符号。
 
 use super::{
-    EMOJI_PER_WORD, EMOJI_SCAN, ENGLISH_COMPLETIONS, Engine, INLINE_SHORTCUTS, KAOMOJI_PER_WORD,
-    KEYWORD_SCAN, Learner, MIN_COMPLETION_FREQUENCY, MIN_COMPLETION_LETTERS,
+    ENGLISH_COMPLETIONS, Engine, Learner, MIN_COMPLETION_FREQUENCY, MIN_COMPLETION_LETTERS,
 };
 use crate::candidate::{Candidate, CandidateKind};
 use crate::custom_phrase::{CustomPhrase, expand_variables};
 use crate::emoji::EmojiTable;
+use crate::engine::constants::SENTENCE_CANDIDATES;
 use crate::shortcut;
 use qingjian_dictionary::WordList;
+
+/// emoji、颜文字、符号只配给前几个候选，每个词最多几个。
+/// 颜文字宽，一个词只跟一个，免得把横排撑长。
+const EMOJI_SCAN: usize = 5;
+const EMOJI_PER_WORD: usize = 2;
+const KAOMOJI_PER_WORD: usize = 1;
+
+/// 「日期 / 时间 / 星期」这几个词排在前几条里才跟快捷写法（同 emoji 配词的范围；九宫格 7474 的日期常排第四）：再往后多半是长输入的前缀词。
+const KEYWORD_SCAN: usize = 5;
+
+/// 快捷写法最多几条紧跟第一个词（sj 的十五条全插在前面，会把简拼原来第一页的
+/// 词——世纪、时间——整片推到后面去）。其余垫到候选末尾。
+const INLINE_SHORTCUTS: usize = 3;
 
 impl Engine {
     /// 叹词的标准音（嗯 ng、哼 hng、噷 hm）不是拼音音节（音节表不收叹词写法，`n` / `m` 要留给简拼），
@@ -38,6 +51,7 @@ impl Engine {
                 translation: None,
                 aux_code: None,
                 comment: None,
+                misreading: Vec::new(),
             },
         };
         items.insert(at.min(items.len()), candidate);
@@ -85,6 +99,7 @@ impl Engine {
             translation: None,
             aux_code: None,
             comment: phrase.comment.clone(),
+            misreading: Vec::new(),
         };
 
         let mut head = Vec::new();
@@ -228,6 +243,22 @@ impl Engine {
         }
     }
 
+    /// 这段字母下用户选首个中文词（`key` → 可以）比选英文词 `word` 的次数多：中文留在第一，英文让到后面。
+    /// 仲裁只看字面键：`wenti` 下选的 问题 不能隔着 `went` 把英文词顶下去，
+    /// 打的正是这个英文时它得留在第一——同一段字母上选过中文的照旧算。
+    pub(super) fn prefers_chinese_lead(
+        &self,
+        items: &[Candidate],
+        keys: &str,
+        word: Option<&str>,
+    ) -> bool {
+        let chosen = items
+            .first()
+            .filter(|c| c.kind == CandidateKind::Chinese)
+            .map_or(0, |c| self.learner.choice_weight(keys, &c.text));
+        chosen > word.map_or(0, |w| self.learner.weight(w))
+    }
+
     /// 中英混输：整段输入是英文词就把它加进候选。
     /// 缺省作为拼音「不像话」（切不动、或除末尾外还有声母缩写 / 残缺音节）时排第一，否则排第二；
     /// 开了中文优先（`chinese_first`）整句 / 首个中文候选已经在前，英文词排第二。没有中文候选时总在第一。
@@ -254,14 +285,8 @@ impl Engine {
             return;
         }
         let word = lists.iter().find_map(|words| words.get(text));
-        // 这段字母下用户选中文词（`key` → 可以）比选英文词的次数多：中文词留在第一，英文让到后面；
-        // 拼音再不像话也是他自己教的
-        // 仲裁只看字面键：`wenti` 下选的 问题 不能隔着 `went` 把英文词顶下去，
-        // 打的正是这个英文时它得留在第一——同一段字母上选过中文的照旧算。
-        let chosen = items
-            .first()
-            .filter(|c| c.kind == CandidateKind::Chinese)
-            .map_or(0, |c| self.learner.choice_weight(text, &c.text));
+        // 拼音再不像话，中文首选也是他自己教的
+        let chinese_leads = self.prefers_chinese_lead(items, text, word);
         let english_weight = word.map_or(0, |w| self.learner.weight(w));
         // 两字母英文词（元素符号 Wm / Hz、缩写 MP / cf / cs 等）在中文模式下几乎总是双声母简拼，
         // 未选过时让中文先；选过一次（`english_weight > 0`）后照旧排第一（如 OK / cd）。
@@ -269,7 +294,7 @@ impl Engine {
         // 整段不是精确英文词、只是补全时，中文已有整词覆盖全部输入就不抢第一
         let english_first = !self.chinese_first
             && unlikely_pinyin
-            && chosen <= english_weight
+            && !chinese_leads
             && !short_english
             && (word.is_some() || !whole_chinese);
         let mut position = if items.is_empty() || english_first {
@@ -424,6 +449,7 @@ impl Engine {
 
 /// 给前 [`EMOJI_SCAN`] 个词配 `table` 里的条目，插在词（以及紧挨着它的英文词、已经配上的条目）后面。
 /// 词后面紧挨着的英文词候选（中文优先时 `key` → 可以、key）不被挤开，配的条目排在它之后。
+/// 接了选词模型时整句先备着很多条，重排后最多留 [`SENTENCE_CANDIDATES`] 条：多出来的不算进前几个，否则排在它们后面的词配不上。
 fn insert_following(
     items: &mut Vec<Candidate>,
     table: &EmojiTable,
@@ -434,6 +460,7 @@ fn insert_following(
     let mut inserted = 0;
     let mut index = 0;
     let mut scanned = 0;
+    let mut sentences = 0;
     while index < items.len() && scanned < EMOJI_SCAN && inserted < limit {
         let item = &items[index];
         index += 1;
@@ -445,6 +472,12 @@ fn insert_following(
                 | CandidateKind::English
         ) {
             continue;
+        }
+        if item.kind == CandidateKind::Sentence {
+            sentences += 1;
+            if sentences > SENTENCE_CANDIDATES {
+                continue;
+            }
         }
         scanned += 1;
         // 英文词按小写查英文表（smile → 😀）
@@ -471,10 +504,14 @@ fn insert_following(
         }) {
             index += 1;
         }
+        let mut previous: Option<String> = None;
         for entry in fresh {
-            if inserted >= limit {
+            // 同一个字母的大写（δ 后的 Δ）跟着小写走，不另占名额
+            let capital = previous.is_some_and(|small| small.to_uppercase() == entry);
+            if inserted >= limit && !capital {
                 break;
             }
+            previous = Some(entry.clone());
             items.insert(
                 index,
                 Candidate {
@@ -485,10 +522,41 @@ fn insert_following(
                     translation: None,
                     aux_code: None,
                     comment: None,
+                    misreading: Vec::new(),
                 },
             );
             index += 1;
-            inserted += 1;
+            inserted += usize::from(!capital);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(text: &str, kind: CandidateKind) -> Candidate {
+        Candidate {
+            text: text.to_owned(),
+            kind,
+            syllables: Vec::new(),
+            reading: None,
+            translation: None,
+            aux_code: None,
+            comment: None,
+            misreading: Vec::new(),
+        }
+    }
+
+    /// 备给选词模型的整句再多，排在后面的整词照样配上符号。
+    #[test]
+    fn pooled_sentences_do_not_use_up_the_scan() {
+        let table = EmojiTable::parse("微法符号\t㎌\n").unwrap();
+        let mut items: Vec<Candidate> = (0..16)
+            .map(|at| candidate(&format!("整句{at}"), CandidateKind::Sentence))
+            .collect();
+        items.push(candidate("微法符号", CandidateKind::Chinese));
+        insert_following(&mut items, &table, CandidateKind::Symbol, 2, 1);
+        assert_eq!(items.last().unwrap().text, "㎌");
     }
 }

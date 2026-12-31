@@ -94,14 +94,15 @@ Source: "{#Repo}\data\generated\english-ipa.qj";        DestDir: "{app}\data\gen
 Source: "{#Repo}\data\generated\vietnamese.qj";         DestDir: "{app}\data\generated"; Flags: ignoreversion
 Source: "{#Repo}\data\generated\vietnamese-chinese.qj"; DestDir: "{app}\data\generated"; Flags: ignoreversion
 Source: "{#Repo}\data\generated\reigns.tsv";            DestDir: "{app}\data\generated"; Flags: ignoreversion
+Source: "{#Repo}\data\generated\misreadings.tsv";       DestDir: "{app}\data\generated"; Flags: ignoreversion
+Source: "{#Repo}\data\generated\chars\*.tsv";          DestDir: "{app}\data\generated\chars"; Flags: ignoreversion
 Source: "{#Repo}\data\generated\dicts\idioms.qj";        DestDir: "{app}\data\generated\dicts"; Flags: ignoreversion
 Source: "{#Repo}\data\generated\dicts\general.qj";       DestDir: "{app}\data\generated\dicts"; Flags: ignoreversion
 ; 随包形码方案（五笔），Server 的 `dispatch::find_bundled_schemes` 在 data\generated\schemes 找
 Source: "{#Repo}\data\generated\schemes\wubi86.qj";      DestDir: "{app}\data\generated\schemes"; Flags: ignoreversion
-; —— 随包辅码码表（笔画，开箱可用）：Server 扫 data\generated\codes\；CNS11643 筆順資料派生，署名见「关于」页 ——
+; —— 随包辅码码表（笔画，开箱可用）：Server 扫 data\generated\codes\ ——
 ;    产品数据一律不加 skipifsourcedoesntexist：缺了就编不过，不悄悄打出少数据的包（build.ps1 编译前先查一遍）
 Source: "{#Repo}\data\generated\codes\*.qj";   DestDir: "{app}\data\generated\codes"; Flags: ignoreversion
-Source: "{#Repo}\assets\stroke\LICENSE-CNS11643.txt"; DestDir: "{app}\data\generated\codes"; Flags: ignoreversion
 ; 本地整句模型不随包：含章·通变与知意都在设置的「实验功能」里下载到用户目录 %APPDATA%\Qingjian\models
 ; —— 随 git 的资源 ——
 Source: "{#Repo}\assets\emoji\emoji-zh.tsv";     DestDir: "{app}\assets\emoji";  Flags: ignoreversion
@@ -175,6 +176,8 @@ Type: filesandordirs; Name: "{app}\codes"
 Type: filesandordirs; Name: "{app}\assets\schemes"
 ; 随包音标表的旧位置，现在是 data\generated\english-ipa.qj
 Type: filesandordirs; Name: "{app}\assets\lexicon"
+; 笔画码表旧数据来源的许可文件
+Type: files; Name: "{app}\data\generated\codes\LICENSE-CNS11643.txt"
 ; 旧版二元语言模型（已被含章·章句三元语言模型替代），升级时清掉
 Type: files; Name: "{app}\data\generated\lm.qj"
 ; 旧版本随包的领域词库、其他语种释义表与 TSV 词表：现在只随包 dicts.lock 里那几本，别的在设置里下载到用户目录。
@@ -327,6 +330,24 @@ begin
   end;
 end;
 
+{ 设置程序里点「安装」时静默跑，没有完成页可点 Finish，装完自己起 Server、重新打开设置。
+  别的静默安装（winget、批量部署）不带这个参数，照旧什么都不打开。 }
+function FromSettings: Boolean;
+begin
+  Result := ExpandConstant('{param:FROMSETTINGS|0}') = '1';
+end;
+
+{ uiAccess=true 的 exe 不能用 CreateProcess / runasoriginaluser 拉起（报 740），
+  必须以原（非提升）用户身份 ShellExecute（等同双击），AppInfo 才会授予 uiAccess 高 z-band 权限。 }
+procedure OpenAsUser(const Image, Parameters: String);
+var
+  ErrorCode: Integer;
+begin
+  if not ShellExecAsOriginalUser('', ExpandConstant('{app}\') + Image, Parameters, '',
+    SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    Log('打开 ' + Image + ' 失败: ' + SysErrorMessage(ErrorCode));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -334,6 +355,11 @@ begin
     DeleteLegacyLogonTask;
     DeleteStaleDlls;
     DeleteRetiredServers;
+  end;
+  if (CurStep = ssDone) and WizardSilent and FromSettings then
+  begin
+    OpenAsUser('qingjian-server.exe', '');
+    OpenAsUser('qingjian-settings.exe', '--page about');
   end;
 end;
 
@@ -344,16 +370,10 @@ begin
     RetireServerExe;
 end;
 
-{ 装完在完成页点 Finish 后立即起一次 Server。
-  uiAccess=true 的 exe 不能用 CreateProcess / runasoriginaluser 拉起（报 740），
-  必须以原（非提升）用户身份 ShellExecute（等同双击），AppInfo 才会授予 uiAccess 高 z-band 权限。 }
+{ 装完在完成页点 Finish 后立即起一次 Server。 }
 function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  ErrorCode: Integer;
 begin
   Result := True;
   if (CurPageID = wpFinished) and (not WizardSilent) then
-    ShellExecAsOriginalUser(
-      '', ExpandConstant('{app}\qingjian-server.exe'), '', '',
-      SW_SHOWNORMAL, ewNoWait, ErrorCode);
+    OpenAsUser('qingjian-server.exe', '');
 end;

@@ -268,7 +268,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bamboo-slip"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "arboard",
  "cosmic-text",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "bamboo-slip-i18n"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "sys-locale",
  "toml",
@@ -2596,9 +2596,9 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "libc"
-version = "0.2.190"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -4043,7 +4043,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "qingjian-android"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "bamboo-slip",
  "bamboo-slip-i18n",
@@ -4060,7 +4060,9 @@ dependencies = [
  "qingjian-mobile",
  "qingjian-predict",
  "qingjian-render",
+ "qingjian-schemes",
  "qingjian-translate",
+ "qingjian-update",
  "qingjian-voice",
  "serde",
  "serde_json",
@@ -4072,8 +4074,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "qingjian-candidate-row"
+version = "0.4.3-ru.1"
+dependencies = [
+ "qingjian-core",
+ "qingjian-platform",
+ "qingjian-render",
+]
+
+[[package]]
 name = "qingjian-cli"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "clap",
  "dotenvy",
@@ -4096,7 +4107,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-clipboard"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "qingjian-clipboard-sync",
  "qingjian-code",
@@ -4134,7 +4145,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-clipboard-sync"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "if-addrs",
  "mdns-sd",
@@ -4149,14 +4160,14 @@ dependencies = [
 
 [[package]]
 name = "qingjian-code"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "qingjian-core"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "bamboo-slip-i18n",
  "csscolorparser",
@@ -4178,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-dict-convert"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "clap",
  "jiff",
@@ -4199,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-dictionary"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "qingjian-format",
  "thiserror 2.0.21",
@@ -4209,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-download"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "flate2",
  "qingjian-core",
@@ -4229,7 +4240,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-format"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "flate2",
  "memmap2",
@@ -4242,7 +4253,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-gloss-gen"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "async-openai",
  "clap",
@@ -4258,7 +4269,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-learning"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "foldhash 0.2.0",
  "jiff",
@@ -4291,7 +4302,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-linux-server"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "libc",
  "qingjian-core",
@@ -4312,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-lm"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "memmap2",
  "qingjian-core",
@@ -4323,7 +4334,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-macos"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "block2 0.6.2",
  "dotenvy",
@@ -4355,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-mobile"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "bamboo-slip",
  "image",
@@ -4369,6 +4380,7 @@ dependencies = [
  "qingjian-lm",
  "qingjian-predict",
  "qingjian-render",
+ "qingjian-schemes",
  "qingjian-translate",
  "qingjian-voice",
  "serde",
@@ -4379,7 +4391,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-neural"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -4397,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-platform"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "bamboo-slip-i18n",
  "libc",
@@ -4405,6 +4417,7 @@ dependencies = [
  "qingjian-dictionary",
  "qingjian-format",
  "qingjian-predict",
+ "qingjian-schemes",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4416,7 +4429,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-predict"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "async-openai",
  "jiff",
@@ -4434,7 +4447,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-release-sign"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4445,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-render"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "bamboo-slip",
  "clap",
@@ -4462,8 +4475,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "qingjian-render-ffi"
+version = "0.1.0-dev"
+dependencies = [
+ "qingjian-candidate-row",
+ "qingjian-core",
+ "qingjian-platform",
+ "qingjian-render",
+ "serde_json",
+]
+
+[[package]]
+name = "qingjian-schemes"
+version = "0.4.3-ru.1"
+dependencies = [
+ "qingjian-core",
+ "qingjian-dictionary",
+ "qingjian-format",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "qingjian-settings"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "bamboo-slip",
  "bamboo-slip-i18n",
@@ -4496,7 +4533,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-translate"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "qingjian-core",
  "qingjian-format",
@@ -4507,10 +4544,11 @@ dependencies = [
 
 [[package]]
 name = "qingjian-update"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
+ "qingjian-download",
  "qingjian-platform",
  "reqwest",
  "serde",
@@ -4522,7 +4560,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-voice"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "flate2",
  "qingjian-core",
@@ -4538,12 +4576,13 @@ dependencies = [
 
 [[package]]
 name = "qingjian-windows-server"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "arboard",
  "bamboo-slip-i18n",
  "dotenvy",
  "embed-manifest",
+ "qingjian-candidate-row",
  "qingjian-core",
  "qingjian-dictionary",
  "qingjian-learning",
@@ -4568,7 +4607,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-windows-settings"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "jiff",
  "qingjian-core",
@@ -4589,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-windows-tsf"
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 dependencies = [
  "png",
  "qingjian-core",
@@ -5885,7 +5924,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -6963,6 +7002,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7085,6 +7130,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -7436,9 +7490,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.3.0"
+version = "6.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b4aae740b23927ceabed962431abab2cdefb9f7f885e5bbab062da09bf580e4"
+checksum = "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7447,26 +7501,25 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix 1.1.6",
  "serde",
  "serde_repr",
- "socket2",
  "tokio",
  "uds_windows",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winnow",
  "zbus_macros",
  "zbus_utils",
  "zcheapstr",
+ "zocket",
  "zruntime",
 ]
 
 [[package]]
 name = "zbus_macros"
-version = "6.3.0"
+version = "6.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37c9dd4beaf145c16fcb2902862f50da86e54aed13dd368ddf64a1d17e6b8529"
+checksum = "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7476,9 +7529,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.1.0"
+version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af55e52da295311b368c45bcae221f020e28e97a2420360170ce389218e76ec7"
+checksum = "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7489,9 +7542,9 @@ dependencies = [
 
 [[package]]
 name = "zcheapstr"
-version = "1.1.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1afec51604565183aeb5c54c20aeab286120d4e4460f7f76e3e8bb8c0d99473"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
 dependencies = [
  "serde",
 ]
@@ -7628,10 +7681,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
-name = "zruntime"
-version = "0.2.3"
+name = "zocket"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce6a55d4f521760475a30f7b96779508fe8c40dc834478709454dd1d5f0ebc72"
+checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
 dependencies = [
  "futures-core",
  "futures-io",

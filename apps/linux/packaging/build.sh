@@ -21,21 +21,24 @@ for format in "${formats[@]}"; do
 done
 command -v docker >/dev/null || { echo '要 docker' >&2; exit 1; }
 
-# 版本：Server 的 Cargo.toml 是 0.1.0-dev 这种；开发版接上 git 短哈希，发行格式各有各的写法
+# 版本：Server 的 Cargo.toml 是 0.1.0-dev 或 0.1.0-beta.1 这种；发行格式各有各的写法，都要排在同号正式版之前
 cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/apps/linux/server/Cargo.toml" | head -1)
 upstream=${cargo_version%%-*}
 git_rev=$(git -C "$root" rev-parse --short HEAD)
 if [[ "$cargo_version" == *-dev ]]; then
   deb_version="${upstream}~dev+git${git_rev}"   # ~ 排在正式版之前
   rpm_release="0.dev.git${git_rev}"
+elif [[ "$cargo_version" == *-* ]]; then
+  deb_version="${upstream}~${cargo_version#*-}"
+  rpm_release="0.${cargo_version#*-}"
 else
   deb_version="$upstream"
   rpm_release=1
 fi
 # 发版附件的文件名照全平台的 qingjian-<版本>-<平台>-<cpu>.<扩展名>（docs/notes/release.md），
-# 包里的包名与版本仍照各发行格式；开发版的版本接 7 位短哈希，与 tar.gz、AppImage 一致
+# 包里的包名与版本仍照各发行格式；开发版与测试版的版本接 7 位短哈希，与 tar.gz、AppImage 一致
 file_version=$cargo_version
-if [[ "$cargo_version" == *-dev ]]; then
+if [[ "$cargo_version" == *-* ]]; then
   file_version+="-$(git -C "$root" rev-parse --short=7 HEAD)"
   git -C "$root" diff --quiet HEAD || file_version+='+'
 fi
@@ -71,7 +74,7 @@ cargo_home=${CARGO_HOME:-$HOME/.cargo}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup \
   -e CARGO_TARGET_DIR=/src/target/linux-pkg/cargo -e QINGJIAN_BUILD -v "$root:/src" -v "$cargo_home:/cargo" -v "$rustup_home:/rustup" -w /src \
-  "$rust_image" /cargo/bin/cargo build --release --locked -p qingjian-linux-server -p qingjian-linux-ibus -p qingjian-settings
+  "$rust_image" /cargo/bin/cargo build --release --locked -p qingjian-linux-server -p qingjian-linux-ibus -p qingjian-settings -p qingjian-render-ffi
 bin="$work/cargo/release"
 
 echo '==> 随包资源'
@@ -90,6 +93,9 @@ stage_core() {
     "$dest/usr/share/applications/qingjian-settings.desktop"
   mkdir -p "$dest/usr/share/qingjian"
   cp -r "$resources" "$dest/usr/share/qingjian/resources"
+  mkdir -p "$dest/usr/share/gnome-shell/extensions/qingjian@qingjian.local"
+  cp "$root"/apps/linux/gnome/extension/*.js "$root"/apps/linux/gnome/extension/metadata.json \
+    "$dest/usr/share/gnome-shell/extensions/qingjian@qingjian.local/"
   # 系统目录下的组件 IBus 直接认，不用 install.sh 那套 environment.d
   mkdir -p "$dest/usr/share/ibus/component"
   "$bin/qingjian-linux-ibus" --ibus-xml /usr/bin/qingjian-linux-ibus > "$dest/usr/share/ibus/component/qingjian.xml"
@@ -115,7 +121,7 @@ build_deb() {
   echo '==> deb（Debian 13）'
   local tag stage="$work/deb" core
   tag=$(image deb 'FROM debian:trixie
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ make pkg-config dpkg-dev file libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev nlohmann-json3-dev && rm -rf /var/lib/apt/lists/*')
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ make pkg-config dpkg-dev file libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev nlohmann-json3-dev libxcb1-dev libxcb-render0-dev libxcb-randr0-dev && rm -rf /var/lib/apt/lists/*')
   rm -rf "$stage"
   core="$stage/qingjian"
   stage_core "$core"
@@ -132,7 +138,7 @@ build_rpm() {
   echo '==> rpm（Fedora 42）'
   local tag stage="$work/rpm"
   tag=$(image rpm 'FROM fedora:42
-RUN dnf install -y --setopt=install_weak_deps=False rpm-build cmake gcc-c++ make pkgconf-pkg-config fcitx5-devel json-devel systemd-rpm-macros && dnf clean all')
+RUN dnf install -y --setopt=install_weak_deps=False rpm-build cmake gcc-c++ make pkgconf-pkg-config fcitx5-devel json-devel libxcb-devel systemd-rpm-macros && dnf clean all')
   rm -rf "$stage"
   stage_core "$stage/root"
   install -Dm644 "$root/LICENSE" "$stage/root/usr/share/licenses/qingjian/LICENSE"

@@ -1,4 +1,4 @@
-//! 仓库根目录的清单 `index.json`（词库仓库与模型仓库各一份）：打开设置时取一次，Gitee 与 GitHub 同时取、先回来的用；
+//! 仓库根目录的清单 `index.json`（词库、模型、主题仓库各一份）：打开设置时取一次，Gitee 与 GitHub 同时取、先回来的用；
 //! 取到的存进缓存目录，下次没取到时用它兜底。
 
 mod job;
@@ -26,6 +26,12 @@ pub trait Listing: Clone + Send + 'static {
     fn parse(bytes: &[u8]) -> Result<Vec<Self>, DownloadError>;
 
     fn id(&self) -> &str;
+
+    /// 清单里写的投稿页网址；这份清单没有投稿页时为 `None`。
+    fn contribute_url(bytes: &[u8]) -> Option<String> {
+        let _ = bytes;
+        None
+    }
 
     /// 从没取到过、也没有缓存时列什么。
     fn fallback() -> Vec<Self> {

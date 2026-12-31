@@ -47,7 +47,7 @@ pub struct Row {
 
 impl Row {
     /// `show_pos` 是 `[general] translation_pos`：关掉时译词保留、词性段（v. / n. / adj.）不画；
-    /// `show_code` 是 `[general] aux_code_show`。
+    /// `show_code` 是 `Engine::shows_candidate_code`（涵盖辅码显示、形码候选显示编码与纯五笔 `z` 反查）。
     /// `english_reading_ipa` 是 `[general] show_english_pronunciation`：英文候选的 `reading` 是音标
     /// （`/ˈkɑrɡoʊ/`）而不是问字模式的带调拼音，用淡色画，免得跟后面同色的译文混在一起。
     pub fn from_candidate(
@@ -123,7 +123,7 @@ impl Row {
             text: if matches!(candidate.kind, qingjian_core::CandidateKind::Custom(_)) {
                 qingjian_core::CustomPhrase::preview(&candidate.text, 60)
             } else {
-                candidate.text.clone()
+                candidate.display_text().into_owned()
             },
             diff: Vec::new(),
             code: candidate
@@ -162,6 +162,7 @@ mod tests {
             )),
             aux_code: None,
             comment: None,
+            misreading: Vec::new(),
         }
     }
 
@@ -210,5 +211,18 @@ mod tests {
             joined(&Row::from_candidate(0, &candidate, true, false, true)),
             "v. develop /ˈkɑrˌɡoʊ/"
         );
+    }
+
+    #[test]
+    fn misreading_marks_appear_inline_and_keep_translation() {
+        let mut candidate = candidate_with_gloss();
+        candidate.text = "藤蔓".to_owned();
+        candidate.misreading = vec![qingjian_core::CharReading {
+            index: 1,
+            reading: "wàn".to_owned(),
+        }];
+        let row = Row::from_candidate(0, &candidate, true, false, false);
+        assert_eq!(row.text, "藤蔓(wàn)");
+        assert_eq!(joined(&row), "v. develop");
     }
 }

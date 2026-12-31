@@ -104,13 +104,20 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
     if let Ok(path) = paths::resource("reigns.tsv") {
         engine.load_reigns(&path);
     }
+    // 随包常见错音纠错表（qingjian-dicts official/lexicon/zh/misreadings）：启动时读一次，不热加载
+    if let Ok(path) = paths::resource("misreadings.tsv") {
+        engine.load_misreadings(&path);
+    }
+    if let Some(dir) = paths::bundled_chars_dir() {
+        engine.set_char_tables(dir);
+    }
     engine.set_extra_dictionaries(extra_dictionaries::load(
         paths::bundled_dicts_dir().as_deref(),
         &custom_dirs,
         &download_dirs,
         &settings.config().dictionaries,
     ));
-    engine.set_blocked_words(settings.config().dictionaries.blocked.clone());
+    engine.set_blocked_words(settings.config().blocked_words.clone());
     engine.set_base_words(settings.config().dictionaries.base);
     // 英文候选的中文释义（英→中）可选：没有这张表英文候选右侧就留空
     if let Some(glossary) = load_english_glossary() {
@@ -177,7 +184,6 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             last_osd_vietnamese: None,
             last_osd_caps: None,
             themes: qingjian_render::ThemeLibrary::load(paths::themes_dir().as_deref()),
-            last_flush: std::time::Instant::now(),
             applied_predict: PredictConfig::default(),
             applied_dictionaries: DictionariesConfig::default(),
             applied_aux_code: None,
@@ -187,7 +193,6 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             dictionary_files: Vec::new(),
             glossary_files: glossary_files(),
             chinese_gloss_mtime: None,
-            aux_code_show: false,
             dictionary_list: Vec::new(),
             learning_language,
             languages,

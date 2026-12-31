@@ -13,7 +13,7 @@ mod navigation;
 pub mod phrases;
 mod search;
 mod shortcuts;
-mod themes;
+pub mod themes;
 mod transfer;
 mod vocabulary;
 
@@ -29,8 +29,8 @@ use bamboo_slip::{FamilyId, Key, ParentWindow, SvgImage, TableState, TextEdit, U
 use qingjian_download::Downloads;
 use qingjian_download::dicts::DictIndex;
 use qingjian_learning::{FrequencyLearner, HabitEntry, HabitKind};
-use qingjian_platform::{Appearance, Config, phrases_path};
-use qingjian_render::{TextSizes, Theme, ThemeLibrary};
+use qingjian_platform::{Appearance, Config, FontSlot, blocked_words_path, phrases_path};
+use qingjian_render::{TextSizes, TextWeights, Theme, ThemeLibrary, UserFonts};
 
 use crate::jobs::cloud_test::CloudTest;
 use crate::jobs::download::{cache_dir, downloads_dir};
@@ -40,8 +40,9 @@ use crate::jobs::import::ImportJob;
 use crate::jobs::model_index::ModelIndex;
 use crate::jobs::restore::Restore;
 use crate::jobs::update_check::UpdateCheck;
+use crate::jobs::update_package::{self, UpdatePackage};
 use crate::library::Library;
-use crate::message::{FieldId, Popup, SizeKind};
+use crate::message::{FieldId, Popup, TextKind};
 use crate::page_id::PageId;
 use crate::phrase_editor::PhraseEditor;
 use crate::search::Search;
@@ -52,6 +53,8 @@ use crate::system::file_stamp::{FileStamp, file_stamp};
 use crate::system::paths;
 use crate::view::previews::Previews;
 use crate::vocabulary::Vocabulary;
+
+use themes::gallery::ThemeGallery;
 
 /// 字号步进的范围（点）。
 const SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
@@ -110,6 +113,8 @@ pub struct Settings {
 
     pub update: UpdateCheck,
 
+    pub update_package: UpdatePackage,
+
     /// 正在录的快捷键。
     pub recording: Option<Shortcut>,
 
@@ -125,6 +130,9 @@ pub struct Settings {
 
     /// 「词库」页从词库仓库取的可下载清单。
     pub dict_index: DictIndex,
+
+    /// 「获取更多主题」页：主题清单与这一页的状态。
+    pub gallery: ThemeGallery,
 
     /// 「实验功能」从模型仓库取的模型清单。
     pub model_index: ModelIndex,
@@ -189,7 +197,7 @@ pub struct Settings {
     /// 待二次确认全部清空输入习惯弹窗是否打开。
     pub learned_clear_confirm: bool,
 
-    /// 与 `config.dictionaries.blocked` 一一对应的稳定行 id。
+    /// 与 `config.blocked_words` 一一对应的稳定行 id。
     pub blocked_ids: Vec<u64>,
 
     /// 屏蔽词表格的选区与滚动状态。
@@ -284,7 +292,7 @@ impl Settings {
         }
         // 配置写坏了也要能打开设置：按缺省值显示、每页顶上提示，不然用户连改回来的地方都没有
         let phrases_stamp = file_stamp(&phrases_path(&path));
-        let blocked_stamp = file_stamp(&path);
+        let blocked_stamp = file_stamp(&blocked_words_path(&path));
         let (config, config_error) = match Config::load(&path) {
             Ok(config) => (config, None),
             Err(error) => {
@@ -311,9 +319,20 @@ impl Settings {
                 .collect()
         };
         let phrase_ids = alloc(config.custom_phrases.len(), &mut next_row_id);
-        let blocked_ids = alloc(config.dictionaries.blocked.len(), &mut next_row_id);
+        let blocked_ids = alloc(config.blocked_words.len(), &mut next_row_id);
         let gloss_ids = alloc(chinese_gloss_entries.len(), &mut next_row_id);
         let learning_path = learned::default_learning_path(&path);
+        let update = UpdateCheck::load();
+        let update_package = UpdatePackage::load(
+            &update_package::current_version(),
+            update.available(&config.update).as_ref(),
+        );
+        // 刚更新完由安装程序重新打开，停在「关于」页让用户看到结果
+        let page = if update_package.updated.is_some() {
+            PageId::About
+        } else {
+            PageId::Input
+        };
         let mut settings = Self {
             path,
             phrases_stamp,
@@ -321,7 +340,7 @@ impl Settings {
             config,
             config_error,
             themes,
-            page: PageId::Input,
+            page,
             back: Vec::new(),
             forward: Vec::new(),
             system_dark: false,
@@ -337,13 +356,15 @@ impl Settings {
             expanded: Vec::new(),
             fields: HashMap::new(),
             cloud_test: CloudTest::default(),
-            update: UpdateCheck::load(),
+            update,
+            update_package,
             recording: None,
             library: Library::scan(),
             import: ImportJob::default(),
             export: ExportJob::default(),
             download: Downloads::new(downloads_dir()),
             dict_index: DictIndex::new(cache_dir()),
+            gallery: ThemeGallery::new(cache_dir()),
             model_index: ModelIndex::new(cache_dir()),
             restore: Restore::default(),
             remove_confirm: None,
@@ -424,24 +445,46 @@ impl Settings {
                 general.candidate_font_size.0,
                 general.annotation_font_size.0,
             ))
-            .with_candidate_weight(general.candidate_font_weight())
+            .with_text_weights(self.text_weights())
+    }
+
+    /// 设置里的字重；没写的用主题的。
+    pub fn text_weights(&self) -> TextWeights {
+        let general = &self.config.general;
+        TextWeights {
+            candidate: general.candidate_font_weight(),
+            annotation: general.annotation_font_weight(),
+        }
+    }
+
+    /// 当前主题选的几处字体。
+    pub fn user_fonts(&self) -> UserFonts {
+        let font = |slot| self.config.active_font(slot).to_owned();
+        UserFonts {
+            candidate: font(FontSlot::Candidate),
+            candidate_latin: font(FontSlot::CandidateLatin),
+            annotation: font(FontSlot::Annotation),
+            annotation_latin: font(FontSlot::AnnotationLatin),
+        }
     }
 
     /// 字重框里显示的数：设置里写了用它，没写用主题的。
-    pub fn weight(&self) -> u16 {
+    pub fn weight(&self, kind: TextKind) -> u16 {
         let general = &self.config.general;
-        general
-            .candidate_font_weight()
-            .or_else(|| self.theme(general.theme_id()).theme_weight("candidate"))
+        let (own, name) = match kind {
+            TextKind::Candidate => (general.candidate_font_weight(), "candidate"),
+            TextKind::Annotation => (general.annotation_font_weight(), "annotation"),
+        };
+        own.or_else(|| self.theme(general.theme_id()).theme_weight(name))
             .unwrap_or(400)
     }
 
     /// 字号框里显示的数：设置里写了用它，没写用主题的。
-    pub fn size(&self, kind: SizeKind) -> f32 {
+    pub fn size(&self, kind: TextKind) -> f32 {
         let general = &self.config.general;
         let (own, name) = match kind {
-            SizeKind::Candidate => (general.candidate_font_size, "candidate"),
-            SizeKind::Annotation => (general.annotation_font_size, "annotation"),
+            TextKind::Candidate => (general.candidate_font_size, "candidate"),
+            TextKind::Annotation => (general.annotation_font_size, "annotation"),
         };
         own.get()
             .or_else(|| self.theme(general.theme_id()).theme_size(name))

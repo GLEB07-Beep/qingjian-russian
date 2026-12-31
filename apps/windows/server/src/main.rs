@@ -216,8 +216,14 @@ fn main() -> ExitCode {
         language_model: LanguageModelFiles::find(&root.join("data/generated")),
         bundled_dicts_dir: bundled_dicts_dir.clone(),
         dictionaries: config.dictionaries.clone(),
+        blocked_words: config.blocked_words.clone(),
         bundled_codes_dir: bundled_codes_dir.clone(),
         bundled_reigns: generated(&root, "reigns.tsv"),
+        bundled_misreadings: generated(&root, "misreadings.tsv"),
+        bundled_chars_dir: ["data/generated/chars", "assets/sample/chars"]
+            .into_iter()
+            .map(|dir| root.join(dir))
+            .find(|dir| dir.is_dir()),
         bundled_schemes_dir: dispatch::find_bundled_schemes(&root),
         aux_code: config.aux_code.clone(),
         user: user.clone(),
@@ -242,6 +248,7 @@ fn main() -> ExitCode {
     // 拼音侧与形码侧在 `configure_schemes` 里一起装配（双拼 / 注音 / 混输都在那）
     engine.set_traditional(config.general.traditional());
     engine.set_learning(config.general.learning);
+    engine.set_vocabulary_enabled(config.general.vocabulary);
     engine.set_auto_phrase(config.auto_phrase.enabled, config.auto_phrase.max_chars);
     engine.set_mode_keys(config.shortcut.mode);
     engine.set_aux_mode(config.general.aux_code_mode());
@@ -265,6 +272,7 @@ fn main() -> ExitCode {
     engine.set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
     engine.set_chinese_first(config.general.chinese_first);
     engine.set_spelling_correction(config.general.spelling_correction);
+    engine.set_misreading_correction(config.general.misreading_correction);
     engine.set_zero_initial_abbreviation(config.general.zero_initial_abbreviation);
     engine.set_emoji_limit(usize::from(config.general.emoji.get()));
     engine.set_kaomoji_limit(usize::from(config.general.kaomoji.get()));

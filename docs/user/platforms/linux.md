@@ -4,7 +4,7 @@ order: 2
 description: 在 Linux（以及 FreeBSD）上安装青简：deb / rpm 系统包、AppImage、Fcitx5 / IBus 与 Fcitx4 源码安装、首次输入、更新与卸载，以及与电脑版的不同之处。
 ---
 
-青简 Linux 版作为 Fcitx5、IBus 或 Fcitx4 的一个输入法运行，候选使用输入法框架自己的候选面板。按你的发行版挑一种装法即可：
+青简 Linux 版作为 Fcitx5、IBus 或 Fcitx4 的一个输入法运行。按你的发行版挑一种装法即可：
 
 - **deb / rpm 系统包（推荐 Debian、Ubuntu、Fedora）**：通过 `apt` / `dnf` 安装，包含后台服务、IBus 前端、Fcitx5 插件、设置程序与随包词库，登录后自动启动，见下文「deb / rpm 包」一节。
 - **AppImage（推荐 Arch 及其他较新发行版，或不想用管理员权限）**：单文件包含后台服务、Fcitx5 插件、设置程序与随包词库，适合 Debian 13、Ubuntu 25.04、Fedora 42、Arch 及以后，登录后自动启动，见下文「AppImage」一节。
@@ -51,10 +51,17 @@ chmod +x ~/Applications/qingjian-*-linux-x86_64.AppImage
 安装会把青简接进 Fcitx5、设成登录后自动启动，并在应用菜单里加上「青简设置」；青简服务当场就会启动，不用重新登录。
 之后重启 Fcitx5（`fcitx5 -r`），在 Fcitx5 配置工具里取消「仅显示当前语言」，添加「青简」。
 
+### 青简自绘的候选窗
+
+Fcitx5 上的候选窗由青简自己画，用青简的主题、字体与字号，在「设置 → 外观」里改。支持 X11、XWayland 与 GNOME 50 的 Wayland；其他 Wayland 桌面、IBus 与 Fcitx4 仍用输入法框架的候选面板。
+
+- GNOME 的 Wayland 上靠一个 GNOME 扩展显示：AppImage 与源码安装会自动启用；deb / rpm 装完运行一次 `gnome-extensions enable qingjian@qingjian.local`。装好或更新后注销并重新登录一次。
+- 想换回框架的候选面板：「设置 → 外观」里把「渲染引擎」改成系统绘制。
+
 - **挪动或改名 AppImage 文件后**，再运行一次 `install`：自动启动与菜单项记的是它原来的位置。
-- **更新**：用新版本的文件替换旧文件（保持同一个路径和文件名最省事），注销重新登录或运行一次 `install`，然后重启 Fcitx5。
+- **更新**：用新版本的文件替换旧文件（保持同一个路径和文件名最省事），运行一次 `install`，再重启 Fcitx5。用 GNOME 的还要注销并重新登录一次。
 - **卸载**：运行 `qingjian-*-linux-x86_64.AppImage uninstall`，再重启 Fcitx5；之后可以删掉这个文件。配置、个人词库和学习数据会保留。
-- 已经用源码安装或旧版预编译包装过青简的，先卸载那一份再装 AppImage；两份同时装会互相顶替，安装时会提示。
+- 已经用 deb / rpm、源码安装或旧版预编译包装过青简的，先卸载那一份再装 AppImage；两份同时装会互相顶替，安装时会提示。
 - 系统缺少 FUSE、提示无法挂载时，先运行 `export APPIMAGE_EXTRACT_AND_RUN=1` 再执行上面的命令。
 
 ## Fcitx5 与 IBus 源码安装
@@ -64,6 +71,7 @@ chmod +x ~/Applications/qingjian-*-linux-x86_64.AppImage
 ```sh
 sudo apt install cmake g++ pkg-config python3 libssl-dev \
   libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev nlohmann-json3-dev \
+  libxcb1-dev libxcb-render0-dev libxcb-randr0-dev \
   fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
   fcitx5 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-frontend-qt6 fcitx5-config-qt
 ```
@@ -75,7 +83,7 @@ sudo apt install pkg-config python3 libssl-dev ibus \
   fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 ```
 
-三个字体包不能省：没有 `fonts-noto-core` 设置程序打不开，缺了另外两个界面上的中文与表情显示不出来。缺了哪一项，安装脚本开头会列出来。
+三个字体包可以换成系统里已有的字体：一个可用的界面字体都没有时设置程序打不开，没有中文或彩色表情字体时，界面上的中文或表情显示不出来。缺了哪一项，安装脚本开头会列出来。
 
 FreeBSD 上是：
 
@@ -140,7 +148,7 @@ apps/linux/scripts/install.sh --fcitx4
 
 ## 与电脑版不同之处
 
-- **候选面板**：使用 Fcitx / IBus 的候选面板，外观由框架的主题决定，青简的主题、字体、横排展开、键位提示不适用。面板上只显示第一条译词，带词性与日语注音。
+- **候选面板**：哪些环境由青简自己画见上文「青简自绘的候选窗」，动画不播。框架自己的面板外观由框架的主题决定，只显示第一条译词，带词性与日语注音。横排展开与键位提示不适用。
 - **中英模式**：每个窗口各记一份，新窗口从中文开始，可设为从英文开始，见 [中英文](../input/english-mode.md#默认模式与按应用记忆)。Fcitx5 的左 `Shift` 热键需要关掉，见同一页。
 - **Tab**：没在打字时交给应用；打拼音时接受整句补全，没有补全时下一页；英文候选里选高亮候选。
 - **数字**：当前页没有对应的候选时，数字接在拼音后面，`hao6` 回车原样输出。

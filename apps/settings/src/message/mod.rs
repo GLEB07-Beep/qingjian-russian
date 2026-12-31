@@ -2,16 +2,19 @@
 
 mod field_id;
 mod popup;
-mod size_kind;
+mod text_kind;
+mod theme;
 
 pub use field_id::FieldId;
 pub use popup::Popup;
-pub use size_kind::SizeKind;
+pub use text_kind::TextKind;
+pub use theme::{Surface, ThemeMessage};
 
 use bamboo_slip::{Edit, KeyPress, TableEvent};
 use qingjian_core::Language;
 use qingjian_download::Item;
 use qingjian_learning::HabitKind;
+use qingjian_platform::FontSlot;
 
 use crate::library::Kind;
 use crate::page_id::PageId;
@@ -31,15 +34,16 @@ pub enum Message {
     SetList(&'static str, &'static str, Vec<String>),
     /// 改当前形码方案的一条按键规则（`[code.<id>] 键 = 值`，id 是 `[general] code` 选的那套）。
     SetCodeRule(&'static str, bool),
-    /// 改当前主题的自定义字体（`[theme_fonts] <theme_id> = "<font>"`，空串为「跟随主题」）。
-    SetThemeFont(String),
+    /// 改当前主题一处的自定义字体（`[<FontSlot::section>] <theme_id> = "<font>"`，空串为跟随）。
+    SetThemeFont(FontSlot, String),
     OpenMenu(Popup),
     /// 关掉弹出菜单（点了菜单外面、按了 Esc）。
     CloseMenu,
-    Size(SizeKind, i32),
-    /// 候选字字重加减一档（100）。
-    Weight(i32),
-    ResetSizes,
+    Size(TextKind, i32),
+    /// 字重加减一档（100）。
+    Weight(TextKind, i32),
+    /// 字号与字重回到主题的。
+    ResetSizes(TextKind),
     Run(Action),
     /// 输入框里的一次编辑（打字、挪光标、输入法组字）。
     Edit(FieldId, Edit),
@@ -94,6 +98,9 @@ pub enum Message {
     CommitBlockedInline,
     CancelBlockedInline,
     DeleteBlockedDirect(Vec<usize>),
+
+    /// 第几条屏蔽词改成只挡这个词（`true`）或含有就挡。
+    SetBlockedExact(usize, bool),
     ConfirmDeleteBlocked,
     CancelDeleteBlocked,
     ImportBlocked,
@@ -117,6 +124,8 @@ pub enum Message {
     Undo,
     /// 选文件导入 `.qjt` / `.zip` 主题包。
     ImportTheme,
+    /// 在线主题的浏览、下载、移除。
+    Theme(ThemeMessage),
     /// 选文件导入设置（短语、密钥、状态条位置不动）。
     ImportConfig,
     /// 把设置存成一个文件（不含短语、密钥与状态条位置）。
@@ -137,6 +146,10 @@ pub enum Message {
     /// 表达式、问字两个模式键之一换成这个字母（撞了就对调）。
     ModeKey(&'static str, char),
     CheckUpdate,
+    /// 下载查到的新版本（失败后的「重试」也是它）、取消、安装。
+    DownloadUpdate,
+    CancelUpdate,
+    InstallUpdate,
     /// 实验功能里下载这个模型（模型清单里的 id；失败后的「重试」也是它）。
     DownloadModel(String),
     /// 「实验功能」页手动刷新模型清单。

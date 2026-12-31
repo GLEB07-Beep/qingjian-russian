@@ -10,7 +10,7 @@ use crate::i18n::tr;
 use crate::page_id::PageId;
 
 /// （页，行标题的文案键，图标名）。文案带参数（`{key}`）的按参数前后的字比。
-const ROWS: [(PageId, &str, &str); 100] = [
+const ROWS: [(PageId, &str, &str); 110] = [
     (PageId::Input, "input.pinyin", "keyboard"),
     (PageId::Input, "input.zero_initial_abbreviation", "abc"),
     (PageId::Input, "input.hold_selections", "pages"),
@@ -18,6 +18,7 @@ const ROWS: [(PageId, &str, &str); 100] = [
     (PageId::Input, "input.key_hint", "grid"),
     (PageId::Input, "input.auto_phrase", "sparkle"),
     (PageId::Input, "input.spelling_correction", "spell"),
+    (PageId::Input, "input.misreading_correction", "spell"),
     (PageId::Input, "input.aux_enabled", "filter"),
     (PageId::Input, "words.codes", "grid"),
     (PageId::Candidates, "candidates.page_size", "list"),
@@ -40,6 +41,7 @@ const ROWS: [(PageId, &str, &str); 100] = [
     (PageId::Candidates, "candidates.english_in_chinese", "abc"),
     (PageId::Language, "language.english_mode", "lang"),
     (PageId::Language, "language.double_shift_input", "keyboard"),
+    (PageId::Language, "language.mode_hint_at_caret", "pill"),
     (PageId::Language, "language.shift_letter", "shift"),
     (PageId::Language, "language.chinese_punctuation", "quote"),
     (PageId::Language, "language.english_punctuation", "abc"),
@@ -54,10 +56,18 @@ const ROWS: [(PageId, &str, &str); 100] = [
     (PageId::Appearance, "appearance.layout", "layout"),
     (PageId::Appearance, "appearance.preedit", "edit"),
     (PageId::Appearance, "appearance.renderer", "window"),
-    (PageId::Appearance, "appearance.font", "text"),
+    (PageId::Appearance, "appearance.candidate_font", "text"),
+    (PageId::Appearance, "appearance.candidate_latin_font", "abc"),
     (PageId::Appearance, "appearance.candidate_size", "textsize"),
     (PageId::Appearance, "appearance.candidate_weight", "bold"),
-    (PageId::Appearance, "appearance.annotation_size", "abc"),
+    (PageId::Appearance, "appearance.annotation_font", "text"),
+    (
+        PageId::Appearance,
+        "appearance.annotation_latin_font",
+        "abc",
+    ),
+    (PageId::Appearance, "appearance.annotation_size", "textsize"),
+    (PageId::Appearance, "appearance.annotation_weight", "bold"),
     (PageId::Appearance, "appearance.diff_highlight", "bold"),
     (PageId::Appearance, "appearance.animations", "motion"),
     (PageId::Shortcuts, "shortcuts.page_keys", "pages"),
@@ -88,6 +98,8 @@ const ROWS: [(PageId, &str, &str); 100] = [
     (PageId::Shortcuts, "shortcuts.single_chars", "text"),
     (PageId::Shortcuts, "shortcuts.next_word", "right"),
     (PageId::Shortcuts, "shortcuts.syllable_jump", "right"),
+    (PageId::Shortcuts, "shortcuts.delete_syllable", "edit"),
+    (PageId::Shortcuts, "shortcuts.cancel_composition", "trash"),
     (PageId::Shortcuts, "shortcuts.select_second", "keyboard"),
     (PageId::Shortcuts, "shortcuts.select_third", "keyboard"),
     (PageId::Shortcuts, "shortcuts.separator", "keyboard"),
@@ -96,6 +108,7 @@ const ROWS: [(PageId, &str, &str); 100] = [
     (PageId::Words, "words.blocked", "filter"),
     (PageId::Words, "words.dicts", "book"),
     (PageId::Words, "words.more", "download"),
+    (PageId::Words, "words.contribute", "edit"),
     (PageId::Words, "words.glossaries", "globe"),
     (PageId::Words, "words.gloss", "quote"),
     (PageId::Words, "words.codes", "grid"),
@@ -111,6 +124,7 @@ const ROWS: [(PageId, &str, &str); 100] = [
     (PageId::Advanced, "advanced.log_files", "folder"),
     (PageId::Advanced, "advanced.input_log", "clock"),
     (PageId::Advanced, "advanced.clear_input_log", "trash"),
+    (PageId::Vocabulary, "vocabulary.record", "book"),
     (
         PageId::Experimental,
         "experimental.clipboard_enabled",

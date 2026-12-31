@@ -84,6 +84,10 @@ impl Learner for MutedLearner {
         self.inner.has_choices_for(input)
     }
 
+    fn has_chinese_choice_for(&self, input: &str) -> bool {
+        self.inner.has_chinese_choice_for(input)
+    }
+
     fn record_raw(&mut self, input: &str) {
         if !self.muted() {
             self.inner.record_raw(input);
@@ -241,6 +245,10 @@ impl Learner for MutedLearner {
 
     fn flush(&mut self) {
         self.inner.flush();
+    }
+
+    fn finish(&mut self) {
+        self.inner.finish();
     }
 
     fn refresh(&mut self) -> bool {

@@ -75,6 +75,15 @@ internal object Native {
     /** 五笔开关；[mixed] 时拼音也开着（混输）；[clearOnEmpty] 单用五笔时满码空码再敲字母清掉错码。 */
     external fun setWubi(handle: Long, on: Boolean, mixed: Boolean, clearOnEmpty: Boolean): String?
 
+    /** 形码方案开关（`wubi86` 或自定义方案 id）；[mixed] 混输；[clearOnEmpty] 空码清码。 */
+    external fun setCodeScheme(
+        handle: Long,
+        on: Boolean,
+        scheme: String,
+        mixed: Boolean,
+        clearOnEmpty: Boolean,
+    ): String?
+
     external fun setOptions(handle: Long, options: String): String?
 
     external fun punctuate(handle: Long, c: Char): String?
@@ -234,6 +243,12 @@ internal object Native {
     /** 一个双拼方案每个键的声韵母（[{key, initial, finals}]），不要句柄。 */
     external fun shuangpinKeycaps(scheme: String): String?
 
+    /** 支持自定义双拼方案的键帽查询（扫描 [userDir]/schemes/）。 */
+    external fun shuangpinKeycapsIn(userDir: String, scheme: String): String?
+
+    /** 双拼与形码方案管理（`{"import":"...","id_hint":"...","remove":"..."}`），返回 `{shuangpin, code, message, imported_id, imported_kind}`。 */
+    external fun schemes(dataDir: String, userDir: String, request: String): String?
+
     /** 一个 emoji 的五档肤色（JSON 数组）；不能接肤色是空数组，出错返回 null。 */
     external fun skinTones(text: String): String?
 
@@ -285,6 +300,12 @@ internal object Native {
 
     /** 学习语言 [language]（代码，如 `ja`）有没有释义表（随包的或下载的）；首页据此提示去下载。 */
     external fun hasGlossary(dataDir: String, userDir: String, language: String): Boolean
+
+    /** 读取本地缓存的检查更新状态（不联网），回 `{dev, due, checked_at, available, passive_available}` JSON。 */
+    external fun updateStatus(userDir: String, currentVersion: String, autoCheck: Boolean, channel: String): String?
+
+    /** 阻塞检查一次更新并落盘（只能在后台线程调），回 `{status, available, error}` JSON。 */
+    external fun checkUpdate(userDir: String, currentVersion: String, channel: String): String?
 
     /** 识别出的一段文字上屏（Core 转繁体、记历史与统计），回一帧。 */
     external fun commitVoice(handle: Long, text: String): String?
@@ -351,6 +372,8 @@ internal object Native {
     external fun mobileSetShuangpin(handle: Long, scheme: String, rawPreedit: Boolean, showHints: Boolean): Boolean
 
     external fun mobileSetWubi(handle: Long, mixed: Boolean, clearOnEmpty: Boolean): Boolean
+
+    external fun mobileSetCodeScheme(handle: Long, scheme: String, mixed: Boolean, clearOnEmpty: Boolean): Boolean
 
     external fun mobileSetEnglishCandidates(handle: Long, enabled: Boolean)
 

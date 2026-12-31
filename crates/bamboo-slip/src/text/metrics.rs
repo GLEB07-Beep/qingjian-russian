@@ -14,12 +14,16 @@ use cosmic_text::{Attrs, Metrics, Shaping, Style};
 #[cfg(not(target_os = "ios"))]
 use crate::color::Color;
 #[cfg(not(target_os = "ios"))]
-use crate::fonts::UI_FAMILY;
+use crate::fonts::{UI_FAMILY, covers_han, han_family};
 use crate::text::size::TextSize;
 use crate::text::style::TextStyle;
 
 #[cfg(not(target_os = "ios"))]
+use crate::text::latin;
+#[cfg(not(target_os = "ios"))]
 use crate::text::measure_key::MeasureKey;
+#[cfg(not(target_os = "ios"))]
+use crate::text::quotes;
 #[cfg(not(target_os = "ios"))]
 use crate::text::shaped::{ShapedGlyph, ShapedRun, ShapedText};
 
@@ -227,10 +231,15 @@ impl TextPainter {
         width: Option<f32>,
         spans: &[(Range<usize>, Color)],
     ) {
-        let family = match self.resolved.get(usize::from(style.family.0)) {
-            Some(Some(name)) => Family::Name(name),
-            _ => UI_FAMILY,
-        };
+        let resolved = self.resolved.get(usize::from(style.family.0));
+        let family = resolved
+            .and_then(|family| family.main.as_deref())
+            .map_or(UI_FAMILY, Family::Name);
+        let latin = resolved.and_then(|family| family.latin.as_deref());
+        let quotes = quotes::han_quotes(text);
+        let quote_family = (!quotes.is_empty())
+            .then(|| self.quote_family(&family))
+            .flatten();
         let attrs = Attrs::new()
             .family(family)
             .weight(cosmic_text::Weight(style.weight.0))
@@ -243,7 +252,32 @@ impl TextPainter {
         self.buffer
             .set_metrics(Metrics::new(style.size, style.line_height));
         self.buffer.set_size(width, None);
-        if spans.is_empty() {
+        if latin.is_some() || quote_family.is_some() {
+            let whole = [(0..text.len(), style.color)];
+            let spans = if spans.is_empty() { &whole } else { spans };
+            let quote_family = quote_family.as_deref().map_or(family, Family::Name);
+            let mut pieces = Vec::new();
+            for (range, color) in spans {
+                for (run, is_latin) in latin_runs(text, range, latin.is_some()) {
+                    let family = match latin {
+                        Some(latin) if is_latin => Family::Name(latin),
+                        _ => family,
+                    };
+                    for (piece, is_quote) in split_by(run, &quotes) {
+                        let family = if is_quote { quote_family } else { family };
+                        pieces.push((&text[piece], family, *color));
+                    }
+                }
+            }
+            self.buffer.set_rich_text(
+                pieces.into_iter().map(|(piece, family, color)| {
+                    (piece, attrs.clone().family(family).color(color.to_cosmic()))
+                }),
+                &attrs,
+                Shaping::Advanced,
+                None,
+            );
+        } else if spans.is_empty() {
             self.buffer.set_text(text, &attrs, Shaping::Advanced, None);
         } else {
             self.buffer.set_rich_text(
@@ -257,6 +291,18 @@ impl TextPainter {
         }
         self.buffer.shape_until_scroll(&mut self.font_system, false);
         self.resolve_missing_glyphs(style);
+    }
+
+    /// 中文里的弯引号用哪个字族：正文字族自己有汉字时跟着它（`None`），否则用回退汉字的那一家。
+    #[cfg(not(target_os = "ios"))]
+    fn quote_family(&self, main: &Family<'_>) -> Option<String> {
+        let db = self.font_system.db();
+        let name = db.family_name(main);
+        let own_han = db
+            .faces()
+            .filter(|face| face.families.iter().any(|(family, _)| family == name))
+            .any(|face| covers_han(db, face.id));
+        if own_han { None } else { han_family(db) }
     }
 
     /// 每个字形用的字族名（相邻相同的合并），拿来核对中日字形与 emoji 回退到了哪家字体。
@@ -300,4 +346,38 @@ impl TextPainter {
             names
         }
     }
+}
+
+/// `range` 这一段按拉丁与否切开，区间换算回整段文字；`split` 关着时整段算一片。
+#[cfg(not(target_os = "ios"))]
+fn latin_runs(text: &str, range: &Range<usize>, split: bool) -> Vec<(Range<usize>, bool)> {
+    if !split {
+        return vec![(range.clone(), false)];
+    }
+    latin::runs(&text[range.clone()])
+        .into_iter()
+        .map(|(run, is_latin)| (range.start + run.start..range.start + run.end, is_latin))
+        .collect()
+}
+
+/// 把 `run` 按 `marked`（升序、不重叠）切开：每片是否落在标出的区间里。
+#[cfg(not(target_os = "ios"))]
+fn split_by(run: Range<usize>, marked: &[Range<usize>]) -> Vec<(Range<usize>, bool)> {
+    let mut pieces = Vec::new();
+    let mut at = run.start;
+    for mark in marked {
+        let (start, end) = (mark.start.max(at), mark.end.min(run.end));
+        if start >= end {
+            continue;
+        }
+        if at < start {
+            pieces.push((at..start, false));
+        }
+        pieces.push((start..end, true));
+        at = end;
+    }
+    if at < run.end {
+        pieces.push((at..run.end, false));
+    }
+    pieces
 }

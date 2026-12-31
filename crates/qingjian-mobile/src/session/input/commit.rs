@@ -36,9 +36,15 @@ impl InputSession {
         } else if self.is_composing() {
             let prefer_raw = self.plain_punctuation
                 || (!self.chinese_mode() && self.kana.is_none())
-                || (text == "@" && self.active_mode != KeyboardMode::Zhuyin);
+                || (text == "@"
+                    && !matches!(
+                        self.active_mode,
+                        KeyboardMode::Zhuyin | KeyboardMode::Stroke
+                    ));
             let committed = if prefer_raw {
                 self.engine.take_raw()
+            } else if self.typing_strokes() {
+                self.commit_every_segment()
             } else if let Some(first) = self.raw_candidates.items.first().cloned() {
                 self.engine.commit(&first)
             } else {
@@ -120,6 +126,11 @@ impl InputSession {
             let Some(word) = self.follow_up_words.get(index).cloned() else {
                 return commands;
             };
+            // 问号不是词：与按键盘上的问号走同一条路，不记词频与接续
+            if matches!(word.as_str(), "？" | "?") {
+                let mark = self.punctuate('?');
+                return self.commit_symbol(&mark);
+            }
             let committed = self.engine.commit_follow_up(&word);
             self.refresh();
             self.offer_follow_ups(&committed);
@@ -128,8 +139,8 @@ impl InputSession {
             }
             return commands;
         }
-        if self.sentence_at == Some(index)
-            && let Some(candidate) = self.raw_candidates.items.get(index)
+        if self.sentence_at == Some(self.raw_index(index))
+            && let Some(candidate) = self.shown_candidate(index)
         {
             let text = candidate.text.clone();
             self.sentence_at = None;
@@ -143,7 +154,7 @@ impl InputSession {
             }
             return commands;
         }
-        let Some(candidate) = self.raw_candidates.items.get(index).cloned() else {
+        let Some(candidate) = self.shown_candidate(index).cloned() else {
             return commands;
         };
         let committed = self.engine.commit(&candidate);
@@ -159,8 +170,8 @@ impl InputSession {
 
     /// 上屏第 `index` 个候选的第 `sense` 条译文。
     pub fn select_translation(&mut self, index: usize, sense: usize) -> Option<ShellCommand> {
-        if self.sentence_at == Some(index)
-            && let Some(candidate) = self.raw_candidates.items.get(index)
+        if self.sentence_at == Some(self.raw_index(index))
+            && let Some(candidate) = self.shown_candidate(index)
         {
             let text = candidate.text.clone();
             self.sentence_at = None;
@@ -171,7 +182,7 @@ impl InputSession {
             }
             return (!committed.is_empty()).then_some(ShellCommand::CommitText(committed));
         }
-        let candidate = self.raw_candidates.items.get(index)?.clone();
+        let candidate = self.shown_candidate(index)?.clone();
         let committed = self.engine.commit_translation(&candidate, sense)?;
         self.refresh();
         (!committed.is_empty()).then_some(ShellCommand::CommitText(committed))
@@ -188,7 +199,28 @@ impl InputSession {
         commit
     }
 
-    /// 收尾当前组句：日语提交平假名，注音提交首候选（避免上屏大千 ASCII），其余模式提交原始字母串。
+    /// 正在用笔画打中文（切到英文后仍记着笔画键盘，那时敲的是字母）。
+    pub(in crate::session::input) fn typing_strokes(&self) -> bool {
+        self.active_mode == KeyboardMode::Stroke && self.chinese_mode() && self.kana.is_none()
+    }
+
+    /// 笔画分隔连打没有整词时首候选只管第一个字：逐段上首候选直到打完，哪段没有候选就从那里原样收尾。
+    pub(in crate::session::input) fn commit_every_segment(&mut self) -> String {
+        let mut committed = String::new();
+        while self.is_composing() {
+            let before = self.engine.composition().text().len();
+            if let Some(first) = self.raw_candidates.items.first().cloned() {
+                committed.push_str(&self.engine.commit(&first));
+            }
+            if self.engine.composition().text().len() >= before {
+                committed.push_str(&self.engine.take_raw());
+            }
+            self.refresh();
+        }
+        committed
+    }
+
+    /// 收尾当前组句：日语提交平假名，笔画逐段提交首候选，注音提交首候选（避免上屏大千 ASCII），其余提交原始字母串。
     pub fn settle(&mut self) -> Option<ShellCommand> {
         if let Some(kana) = &mut self.kana {
             if !kana.is_empty() {
@@ -202,7 +234,9 @@ impl InputSession {
         if !self.is_composing() {
             return None;
         }
-        let committed = if self.active_mode == KeyboardMode::Zhuyin {
+        let committed = if self.typing_strokes() {
+            self.commit_every_segment()
+        } else if self.active_mode == KeyboardMode::Zhuyin && self.chinese_mode() {
             if let Some(first) = self.raw_candidates.items.first().cloned() {
                 let text = self.engine.commit(&first);
                 if text.is_empty() {
@@ -220,7 +254,7 @@ impl InputSession {
         (!committed.is_empty()).then_some(ShellCommand::CommitText(committed))
     }
 
-    /// 回车键：组句中收尾上屏（日语平假名 / 注音首候选 / 其余原始字母）；非组句发送换行。
+    /// 回车键：组句中收尾上屏（日语平假名 / 注音与笔画首候选 / 其余原始字母）；非组句发送换行。
     pub fn return_key(&mut self) -> Option<ShellCommand> {
         if self.is_composing() {
             return self.settle();
@@ -231,7 +265,7 @@ impl InputSession {
 
     /// 第 `index` 个候选词的释义列表 `(译文, 词性缩写, 是否生词)`（供长按译词气泡使用）。
     pub fn candidate_senses(&self, index: usize) -> Vec<(String, String, bool)> {
-        let Some(candidate) = self.raw_candidates.items.get(index) else {
+        let Some(candidate) = self.shown_candidate(index) else {
             return Vec::new();
         };
         let Some(translation) = &candidate.translation else {
@@ -261,8 +295,9 @@ impl InputSession {
         if self.kana.is_some() {
             return None;
         }
-        let candidate = self.raw_candidates.items.get(index)?;
-        if candidate.kind == CandidateKind::Cloud || self.sentence_at == Some(index) {
+        let candidate = self.shown_candidate(index)?;
+        if candidate.kind == CandidateKind::Cloud || self.sentence_at == Some(self.raw_index(index))
+        {
             Some(("删除", "不再推荐"))
         } else if candidate.kind.forgettable() && self.engine.has_learning_record(candidate) {
             Some(("删除", "不再优先"))
@@ -280,12 +315,15 @@ impl InputSession {
 
     /// 遗忘/删除或降权第 `index` 个候选，返回可展示给用户的提示文案并立即落盘。
     pub fn forget_candidate(&mut self, index: usize) -> Option<String> {
-        let candidate = self.raw_candidates.items.get(index)?.clone();
-        if candidate.kind == CandidateKind::Cloud || self.sentence_at == Some(index) {
+        let candidate = self.shown_candidate(index)?.clone();
+        if candidate.kind == CandidateKind::Cloud || self.sentence_at == Some(self.raw_index(index))
+        {
             let forgotten = self.engine.forget(&candidate);
             let notice = forgotten.describe(&candidate.text);
             self.engine.flush_learning();
+            let index = self.raw_index(index);
             self.raw_candidates.items.remove(index);
+            self.annotated = self.annotated.saturating_sub(1);
             self.sentence_at = match self.sentence_at {
                 Some(at) if at == index => None,
                 Some(at) if at > index => Some(at - 1),

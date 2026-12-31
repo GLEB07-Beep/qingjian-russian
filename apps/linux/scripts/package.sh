@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 cd "$root"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/linux/server/Cargo.toml | head -1)
-if [[ "$version" == *-dev ]]; then
+if [[ "$version" == *-* ]]; then
   version+="-$(git rev-parse --short=7 HEAD)"
   git diff --quiet HEAD || version+='+'
 fi
@@ -19,9 +19,13 @@ if rev=$(git -C "$root" rev-parse --short HEAD 2>/dev/null); then
   QINGJIAN_BUILD="$rev · $(date +%Y-%m-%d)"
   export QINGJIAN_BUILD
 fi
-cargo build --release --locked -p qingjian-linux-server -p qingjian-settings --target-dir "$cargo_output"
+cargo build --release --locked -p qingjian-linux-server -p qingjian-settings -p qingjian-render-ffi --target-dir "$cargo_output"
 cmake_output="$root/target/fcitx5-package"
-cmake -S apps/linux/fcitx5 -B "$cmake_output" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+x11_backend=OFF
+if pkg-config --exists xcb xcb-render xcb-randr; then x11_backend=ON; fi
+cmake -S apps/linux/fcitx5 -B "$cmake_output" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+  -DQINGJIAN_RENDER_FFI=ON -DQINGJIAN_GNOME_BACKEND=ON -DQINGJIAN_X11_BACKEND="$x11_backend" \
+  -DQINGJIAN_RENDER_FFI_LIB="$cargo_output/release/libqingjian_render_ffi.a"
 cmake --build "$cmake_output" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 
 name="qingjian-$version-linux-$(uname -m)"
@@ -35,8 +39,8 @@ install -m 755 apps/linux/scripts/package-install.sh "$stage/install.sh"
 install -m 755 apps/linux/scripts/uninstall.sh "$stage/"
 install -m 644 apps/linux/scripts/files.py "$stage/"
 # 产品数据只带下载缓存，install.sh 装前不联网解开（files.py 按 dicts.lock / models.lock 校验缓存与解出的文件）
-cp -r --parents LICENSE apps/settings/linux assets/icon/linux/hicolor assets/stroke/LICENSE-CNS11643.txt apps/linux/fcitx5/data assets/sample assets/levels assets/emoji \
-  tools/release/mirror.py tools/release/dicts.lock tools/release/dicts-fetch.py target/release-data/dicts \
+cp -r --parents LICENSE apps/settings/linux assets/icon/linux/hicolor apps/linux/fcitx5/data assets/sample assets/levels assets/emoji \
+  apps/linux/gnome/extension tools/release/mirror.py tools/release/dicts.lock tools/release/dicts-fetch.py target/release-data/dicts \
   tools/release/models.lock tools/release/models-fetch.py "$stage/"
 # 只带 Linux 随包的模型缓存，避免把其他平台（如安卓轻量版）的缓存打进包
 mkdir -p "$stage/target/release-data/models"

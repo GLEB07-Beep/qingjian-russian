@@ -230,3 +230,30 @@ fn level_lookup_supports_accent_stripping_and_tokenization() {
     assert_eq!(book.level(Language::Russian, "неизвестно"), None);
     assert_eq!(book.level(Language::English, "ты"), None);
 }
+
+#[test]
+fn background_saves_finish_before_exit_and_keep_what_settings_changed() {
+    let dir =
+        std::env::temp_dir().join(format!("qingjian-vocab-background-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("user-vocab.tsv");
+    let mut ime = VocabularyBook::open(&path).save_in_background();
+    ime.record_exposure(Language::English, "keep");
+    ime.record_exposure(Language::English, "drop");
+    ime.flush();
+    ime.record_exposure(Language::English, "keep");
+    ime.finish();
+
+    let mut settings = VocabularyBook::open(&path);
+    assert_eq!(settings.get(Language::English, "keep").unwrap().seen, 2);
+    settings.remove(Language::English, "drop");
+    settings.save().unwrap();
+    ime.record_exposure(Language::English, "keep");
+    ime.finish();
+
+    let saved = VocabularyBook::open(&path);
+    assert_eq!(saved.get(Language::English, "keep").unwrap().seen, 3);
+    assert!(saved.get(Language::English, "drop").is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

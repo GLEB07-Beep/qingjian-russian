@@ -13,21 +13,21 @@ require(androidAbis.isNotEmpty() && androidAbis.all { it in setOf("arm64-v8a", "
     "androidAbis must contain arm64-v8a or x86_64"
 }
 
-// 版本号取 core/Cargo.toml；versionCode = 主*10000 + 次*100 + 修订，-dev 与正式版同号
+// 版本号取 core/Cargo.toml；versionCode = 主*10000 + 次*100 + 修订，-dev、-beta.N 与正式版同号（同号可以互相覆盖安装）
 val appVersion = rootDir.resolve("core/Cargo.toml").readLines()
     .first { it.startsWith("version = ") }
     .substringAfter('"').substringBefore('"')
 val appVersionCode = appVersion.substringBefore('-').split('.').map(String::toInt)
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
 
-// 开发版的版本名接 git 短哈希（0.4.2-dev-1a2b3c4，工作区有改动加 +），与桌面安装包、「关于」页一致，
+// 开发版与测试版的版本名接 git 短哈希（0.4.2-dev-1a2b3c4、0.4.2-beta.1-1a2b3c4，工作区有改动加 +），与桌面安装包、「关于」页一致，
 // 看得出装的是哪个提交；拿不到 git 时只写版本号，正式版不接
 fun git(vararg args: String): String = providers.exec {
     commandLine("git", "-C", repoRoot.path, *args)
     isIgnoreExitValue = true
 }.standardOutput.asText.get().trim()
-val appVersionName = if (appVersion.endsWith("-dev")) {
-    val rev = git("rev-parse", "--short", "HEAD")
+val appVersionName = if ('-' in appVersion) {
+    val rev = git("rev-parse", "--short=7", "HEAD")
     when {
         rev.isEmpty() -> appVersion
         git("status", "--porcelain").isNotEmpty() -> "$appVersion-$rev+"
@@ -154,11 +154,11 @@ val stageData by tasks.registering(Sync::class) {
     if (hasGenerated) {
         // 随包词库按 tools/release/dicts.lock 从词库仓库取，语言模型（含章·章句轻量版 zhangju-lite.qjm）按 models.lock 取（data-fetch.sh 解到 data/generated/）；安卓没有越南语输入，不带越南语两本。
         // 其他释义表与领域词库在设置里下载；俄语释义表不在 dicts.lock 里，由 packRuGlossary 现打后随包。
-        from(generated) { include("dict.qj", "zhangju-lite.qjm", "glossary-en.qj", "glossary-zh.qj", "glossary-ru.qj", "english.qj", "dicts/idioms.qj", "dicts/general.qj", "reigns.tsv") }
+        from(generated) { include("dict.qj", "zhangju-lite.qjm", "glossary-en.qj", "glossary-zh.qj", "glossary-ru.qj", "english.qj", "dicts/idioms.qj", "dicts/general.qj", "reigns.tsv", "misreadings.tsv", "chars/*.tsv") }
         // 五笔码表（形码方案用，与 PC 随包的同一本），放在数据目录顶层
         from(generated.resolve("schemes")) { include("wubi86.qj") }
     } else {
-        from(repoRoot.resolve("assets/sample")) { include("dict.tsv", "glossary-en.tsv", "english.tsv") }
+        from(repoRoot.resolve("assets/sample")) { include("dict.tsv", "glossary-en.tsv", "english.tsv", "chars/*.tsv") }
     }
     from(repoRoot.resolve("assets/emoji")) { include("emoji-zh.tsv", "emoji-en.tsv") }
     // 词汇等级表（英语 CEFR、日语 JLPT），生词本按级筛与统计页按级分用

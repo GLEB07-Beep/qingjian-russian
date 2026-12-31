@@ -75,6 +75,7 @@ mod tests {
             )),
             aux_code: None,
             comment: None,
+            misreading: Vec::new(),
         }
     }
 

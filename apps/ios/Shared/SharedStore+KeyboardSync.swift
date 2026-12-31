@@ -58,10 +58,12 @@ extension SharedStore {
             "learning_language": learningLanguage,
             "traditional_variant": traditionalVariant,
             "learning": learning,
+            "vocabulary": vocabulary,
             "auto_phrase": autoPhrase,
             "auto_phrase_max_chars": autoPhraseMaxChars,
             "hold_selections": holdSelections,
             "spelling_correction": spellingCorrection,
+            "misreading_correction": misreadingCorrection,
             "zero_initial_abbreviation": zeroInitialAbbreviation,
             "emoji": emojiCount,
             "kaomoji": kaomojiCount,
@@ -90,6 +92,8 @@ extension SharedStore {
             return 5
         case "ZHUYIN":
             return 6
+        case "STROKE":
+            return 8
         default:
             return 0
         }

@@ -1,5 +1,6 @@
 //! 「拼音头 + 英文尾」的中英混输：`woxiangxuehaorust` → 我想学好rust，切分、与整段拼音读法比分、拼出整句。
 
+use crate::engine::keys::matches_patterns;
 use crate::engine::query::english_mix::{
     english_log_prob, is_known_acronym, is_two_letter_acronym, personal_english_bonus,
     plain_partial_omission_penalty,
@@ -253,7 +254,7 @@ impl Engine {
     /// `woxiangxuexirust` 上实测头段拿 +6.9、整段拿 +21.2，个人模型越肥差距越大——
     /// 用户打得越多混输越打不出来。这是「哪种输入方式」的判断，本来也该由静态模型定，不归个人频次管。
     ///
-    /// 例外：用户已经在这串完整键下明确选过中文词、或整段正好是一个用户自造词（例如 `nailong` 选过 奶龙）时，
+    /// 例外：用户已经在这串键（全拼或简拼）下明确选过中文、或整段正好是一个用户自造词（例如 `nailong` 选过 奶龙）时，
     /// 直接按拼音读且不补兜底，不再让英文尾段（`long` → 那long）把整段截断。
     pub(in crate::engine::query) fn compare_mixed_tail(
         &self,
@@ -306,33 +307,25 @@ impl Engine {
         verdict
     }
 
-    /// 整段完整切分是否命中了用户自造词，或用户在这串完整键下明确选过的词库词。
+    /// 用户在这串键下明确选过中文，或整段完整切分命中了用户自造词。
+    /// 选择记录只看键不看切分：简拼（`smde` → 什么的）与拼出来的短整句（`kanjune` → 看剧呢）都没有可对的完整词条。
     pub(super) fn has_chosen_plain_word(
         &self,
         scope: &str,
         segmentations: &[Segmentation],
     ) -> bool {
-        let dictionaries = self.all_dictionaries();
-        let user_words = self.learner.user_words();
-        let choice_scope = self.choice_input_key(scope);
-        for segmentation in segmentations {
-            if segmentation.incomplete_count() > 0 {
-                continue;
-            }
-            let patterns = segmentation.patterns();
-            if user_words.is_some_and(|words| !words.lookup_exact(&patterns).is_empty()) {
-                return true;
-            }
-            if dictionaries.iter().any(|dictionary| {
-                dictionary
-                    .lookup_exact(&patterns)
-                    .iter()
-                    .any(|hit| self.learner.choice_weight(&choice_scope, hit.text) > 0)
-            }) {
-                return true;
-            }
+        if self
+            .learner
+            .has_chinese_choice_for(&self.choice_input_key(scope))
+        {
+            return true;
         }
-        false
+        self.learner.user_words().is_some_and(|words| {
+            segmentations
+                .iter()
+                .filter(|segmentation| segmentation.incomplete_count() == 0)
+                .any(|segmentation| !words.lookup_exact(&segmentation.patterns()).is_empty())
+        })
     }
 
     /// 头段拼音转成的汉字加上英文尾段：候选的音节是头段的全拼音节加上敲的尾段字母（上屏按它们消耗拼音）。
@@ -362,7 +355,21 @@ impl Engine {
         } else {
             tail.word.clone()
         };
-        let head_text = self.preferred_mixed_head_text(head, &word, &conversion.text, raw_scope);
+        let mut head_text =
+            self.preferred_mixed_head_text(head, &word, &conversion.text, raw_scope);
+        let head_patterns = head.patterns();
+        let head_clean = head.syllables.len() >= 2
+            && !head.last_is_partial()
+            && head_text == conversion.text
+            && self.learner.weight(&conversion.text) == 0
+            && matches_patterns(&conversion.syllables, &head_patterns);
+        if head_clean
+            && let Some(composed) = self.composed_sentences(&head_patterns)
+            && let Some(top) = composed.first()
+            && top.chars().count() == head_patterns.len()
+        {
+            head_text = top.clone();
+        }
         let mut syllables = conversion.syllables;
         syllables.push(typed.to_owned());
         Some(Candidate {
@@ -373,6 +380,7 @@ impl Engine {
             translation: None,
             aux_code: None,
             comment: None,
+            misreading: Vec::new(),
         })
     }
 

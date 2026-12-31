@@ -27,6 +27,7 @@ impl Session {
         self.engine.set_chinese_first(options.chinese_first);
         self.set_learning_language(options.learning_language());
         self.engine.set_learning(options.learning);
+        self.engine.set_vocabulary_enabled(options.vocabulary);
         self.engine
             .set_auto_phrase(options.auto_phrase, options.auto_phrase_max_chars);
         self.engine.set_hold_selections(options.hold_selections);
@@ -35,6 +36,8 @@ impl Session {
         self.engine.set_symbol_limit(usize::from(options.symbols));
         self.engine
             .set_spelling_correction(options.spelling_correction);
+        self.engine
+            .set_misreading_correction(options.misreading_correction);
         self.engine
             .set_zero_initial_abbreviation(options.zero_initial_abbreviation);
         self.follow_ups = options.follow_ups;

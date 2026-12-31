@@ -6,6 +6,7 @@ members = [
     "crates/qingjian-translate",
     "crates/qingjian-learning",
     "crates/qingjian-platform",
+    "crates/qingjian-candidate-row",
     "crates/qingjian-predict",
     "crates/qingjian-voice",
     "crates/qingjian-lm",
@@ -19,12 +20,14 @@ members = [
     "crates/qingjian-clipboard",
     "crates/qingjian-clipboard-sync",
     "crates/qingjian-code",
+    "crates/qingjian-schemes",
     "crates/qingjian-download",
     "apps/linux/server", "apps/linux/ibus", "apps/android/core", "apps/cli", "apps/settings", "apps/clipboard", "apps/macos", "apps/windows/server", "apps/windows/tsf", "apps/windows/settings", "tools/dict-convert", "tools/gloss-gen", "tools/release-sign",
+    "apps/linux/render-ffi",
 ]
 
 [workspace.package]
-version = "0.4.2-ru.1"
+version = "0.4.3-ru.1"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -40,6 +43,7 @@ qingjian-dictionary = { path = "crates/qingjian-dictionary" }
 qingjian-translate = { path = "crates/qingjian-translate" }
 qingjian-learning = { path = "crates/qingjian-learning" }
 qingjian-platform = { path = "crates/qingjian-platform" }
+qingjian-candidate-row = { path = "crates/qingjian-candidate-row" }
 qingjian-predict = { path = "crates/qingjian-predict" }
 qingjian-voice = { path = "crates/qingjian-voice" }
 qingjian-lm = { path = "crates/qingjian-lm" }
@@ -53,6 +57,7 @@ bamboo-slip = { path = "crates/bamboo-slip" }
 qingjian-clipboard = { path = "crates/qingjian-clipboard" }
 qingjian-clipboard-sync = { path = "crates/qingjian-clipboard-sync" }
 qingjian-code = { path = "crates/qingjian-code" }
+qingjian-schemes = { path = "crates/qingjian-schemes" }
 qingjian-download = { path = "crates/qingjian-download" }
 bamboo-slip-i18n = { path = "crates/bamboo-slip-i18n" }
 
@@ -102,7 +107,7 @@ webpki-roots = "1"
 tokio = { version = "1.53.1", features = ["rt", "time"] }
 
 # Linux IBus 前端：IBus 走 D-Bus，纯 Rust
-zbus = { version = "6.3.0", default-features = false, features = ["tokio", "proxy", "service"] }
+zbus = { version = "6.10.0", default-features = false, features = ["tokio", "proxy", "service"] }
 
 # 检查更新：releases.json 的 ed25519 签名（发版时 tools/release-sign 签，客户端验）
 ed25519-dalek = "3.0.0"

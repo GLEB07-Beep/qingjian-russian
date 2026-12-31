@@ -11,6 +11,7 @@ use crate::layout::build::numeric::NUMERIC_SIDE_SYMBOLS;
 use crate::layout::build::numeric::build_numeric;
 use crate::layout::build::qwerty::build_qwerty;
 use crate::layout::build::shuangpin::build_shuangpin;
+use crate::layout::build::stroke::build_stroke;
 use crate::layout::build::symbols::build_symbols;
 use crate::layout::build::zhuyin::build_zhuyin;
 use crate::layout::half_of_full;
@@ -121,7 +122,7 @@ impl KeyboardLayout {
                     kb_height,
                     scale,
                     metrics,
-                    spec.shuangpin_scheme,
+                    &spec.shuangpin_layout,
                     spec.shuangpin_hints,
                     spec,
                 ),
@@ -137,6 +138,9 @@ impl KeyboardLayout {
             ),
             KeyboardMode::NineKey => {
                 build_nine_key(width_px as f32, kb_top, kb_height, scale, metrics, spec)
+            }
+            KeyboardMode::Stroke => {
+                build_stroke(width_px as f32, kb_top, kb_height, scale, metrics, spec)
             }
         };
 
@@ -224,8 +228,10 @@ impl KeyboardLayout {
             return (Vec::new(), 0.0);
         };
         let (items, is_pinyin): (Vec<String>, bool) = match self.mode {
-            KeyboardMode::NineKey if !pinyin_choices.is_empty() => (pinyin_choices.to_vec(), true),
-            KeyboardMode::NineKey => {
+            KeyboardMode::NineKey | KeyboardMode::Stroke if !pinyin_choices.is_empty() => {
+                (pinyin_choices.to_vec(), true)
+            }
+            KeyboardMode::NineKey | KeyboardMode::Stroke => {
                 if self.nine_key_punct.is_empty() {
                     let source = if self.metrics.full_width_punct {
                         &NINE_KEY_SIDE_PUNCT_FULL

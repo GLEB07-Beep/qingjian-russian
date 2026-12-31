@@ -176,6 +176,7 @@ fn committing_the_translation_learns_the_word_and_returns_the_gloss() {
         translation: None,
         aux_code: None,
         comment: None,
+        misreading: Vec::new(),
     };
     assert_eq!(engine.commit_translation(&zhe, 0), None);
     assert_eq!(engine.composition().text(), "zhe");
@@ -345,6 +346,7 @@ fn annotate_populates_level_badge_from_vocabulary_tracker() {
                 translation: None,
                 aux_code: None,
                 comment: None,
+                misreading: Vec::new(),
             },
             Candidate {
                 text: "女孩".into(),
@@ -354,6 +356,7 @@ fn annotate_populates_level_badge_from_vocabulary_tracker() {
                 translation: None,
                 aux_code: None,
                 comment: None,
+                misreading: Vec::new(),
             },
             Candidate {
                 text: "未知".into(),
@@ -363,6 +366,7 @@ fn annotate_populates_level_badge_from_vocabulary_tracker() {
                 translation: None,
                 aux_code: None,
                 comment: None,
+                misreading: Vec::new(),
             },
         ],
     };

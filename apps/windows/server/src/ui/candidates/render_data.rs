@@ -6,7 +6,6 @@ use qingjian_platform::protocol::{Frame, PreeditKind};
 use qingjian_platform::{Appearance, LayoutMode};
 use qingjian_render::{Mode, Preedit, PreeditSegment, PreeditStyle, Row};
 
-use super::row;
 use super::theme::Theme;
 
 /// 一次绘制要用的全部内容。
@@ -50,7 +49,7 @@ pub(crate) struct RenderData {
     /// 外观；`System` 由窗口按系统深浅色解析。
     pub(super) appearance: Appearance,
 
-    /// 候选上是否显示辅码（随帧下发的 `[general] aux_code_show`）。
+    /// 候选上是否显示编码（随帧下发的 `aux_code_show`，来自 `Engine::shows_candidate_code`）。
     pub(super) show_code: bool,
 
     /// 译词旁是否显示词性标注（随帧下发的 `[general] translation_pos`）。
@@ -113,7 +112,7 @@ impl RenderData {
             .iter()
             .enumerate()
             .map(|(i, candidate)| {
-                let mut row = row::from_candidate(
+                let mut row = qingjian_candidate_row::from_candidate(
                     if grid { i % frame.columns } else { i },
                     candidate,
                     self.show_code,

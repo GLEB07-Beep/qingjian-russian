@@ -10,7 +10,7 @@ Linux 版当前候选面板由 Fcitx 绘制，主题与字号暂时只影响设�
 
 ## 放在哪里
 
-自制主题放在[数据文件夹](data-files.md#数据文件)的 `custom/themes` 文件夹中，一个主题一个文件夹，文件夹里放一个 `theme.json`（从官网或他人处拿到打包好的 `.qjt` / `.zip` 主题包时，也可以直接在「设置 → 外观」点击「导入主题…」一键导入并启用）：
+自制主题放在[数据文件夹](data-files.md#数据文件)的 `custom/themes` 文件夹中，一个主题一个文件夹，文件夹里放一个 `theme.json`（从官网或他人处拿到打包好的 `.qjt` / `.zip` 主题包时，也可以在「设置 → 外观 → 导入主题」导入并启用）：
 
 ```text
 themes/
@@ -36,6 +36,7 @@ themes/
 - 主题写得多了，可以把各部分拆到单独的文件里，见[分文件写](#分文件写)。
 - `extends` 写底子主题：`qingjian`（青简绿）、`system-blue`（系统蓝）、`wechat`（微信绿）、`sujian`（素笺）、`glass`（玻璃）、`slate`（墨岩）、`sakura`（樱花）、`dafeiyu`（大肥鱼）、`miku`（初音未来）或 `bocchi`（波奇酱）。没写的部分都沿用底子主题；底子主题的图片不用拷进自己的文件夹。不写 `extends` 就以青简绿为底。
 - `meta.id` 必须与文件夹名相同，且不能与内置主题重名，也不能是 `system`、`light`、`dark`；`meta.name` 是主题列表里显示的名字。
+- 在别人的主题上改，先换一个 `meta.id`（文件夹名一起改）。id 与「获取更多主题」里的某个主题相同时，青简会当成同一个主题：更新会覆盖你的改动，移除时也不再确认。
 - 用到了某一版青简才有的写法（比如下文图片填充的 `"repeat": "round"`）时，在 `meta` 里写 `"min_qingjian": "0.4.2"` 这样的最低版本。青简 0.4.2 起导入主题包时会检查它，版本不够就提示先更新青简；更早的版本不认识这个键，导入后可能显示不出来。
 - 颜色写作 `#rrggbb` 或带不透明度的 `#rrggbbaa`；写成 `{ "light": …, "dark": … }` 时浅色与深色外观各用一个。
 
@@ -61,12 +62,12 @@ themes/
 | 文件 | 写的是 |
 | --- | --- |
 | `candidates.json` | 候选窗口（`theme.json` 里的 `windows`） |
-| `status.json` | 悬浮状态条（`status`） |
+| `status_bar.json` | 悬浮状态条（`status_bar`） |
 | `panel.json` | 符号面板（`panel`） |
 | `keyboard.json` | 键位提示键盘（`keyboard`） |
 | `menu.json` | 右键菜单（`menu`） |
 
-- 文件里直接写那一部分的内容，不用再包一层。例如 `status.json` 写 `{ "radius": 12 }`，不写 `{ "status": { "radius": 12 } }`。
+- 文件里直接写那一部分的内容，不用再包一层。例如 `status_bar.json` 写 `{ "radius": 12 }`，不写 `{ "status_bar": { "radius": 12 } }`。
 - 规则和 `extends` 一样：没写的沿用 `theme.json` 和底子主题的，`children` 这类列表写了就整组换掉。
 - 只写一个 `theme.json` 也完全可以，这些文件都是可选的。
 - 写错时，运行日志里会写出是哪个文件、第几行或哪一项。
@@ -122,7 +123,7 @@ themes/
 
 粗细写 `light`（细）、`regular`（常规）、`medium`（中等）、`semibold`（半粗）、`bold`（粗），或 100–900 的数字。系统字体没有某一档粗细时，用最接近的一档。
 
-设置里改了「候选字号」「译文字号」时，盖过主题里 `candidate`、`annotation` 的字号，行高按同样比例缩放；`index`、`preedit` 与表格行高跟着候选字号一起缩放，同一行才对得齐。表格一行里的各格按文字底线自动对齐，主题不用为不同字号调边距。悬浮状态条按候选字号的比例整体缩放，主题不用管。主题里其它自己起名的样式不受影响。设置里调了「候选字粗细」时只换 `candidate` 样式的字重；节点上自己写了 `weight` 的不变。
+设置里改了「候选字号」「译文字号」时，盖过主题里 `candidate`、`annotation` 的字号，行高按同样比例缩放；`index`、`preedit` 与表格行高跟着候选字号一起缩放，同一行才对得齐。表格一行里的各格按文字底线自动对齐，主题不用为不同字号调边距。悬浮状态条按候选字号的比例整体缩放，主题不用管。主题里其它自己起名的样式不受影响。设置里调了「候选字粗细」时只换 `candidate` 样式的字重，调了「译文粗细」时只换译文节点（`"type": "annotation"`）的；节点上自己写了 `weight` 的不变。
 
 ## 字体与斜体
 
@@ -138,7 +139,7 @@ themes/
 }
 ```
 
-- `family` 写一个字体名，或按顺序写几个：用第一个装了的。`system` 表示「设置 → 外观 → 字体」里选的字体（没选就是系统字体）；一个都没装时也用它。
+- `family` 写一个字体名，或按顺序写几个：用第一个装了的。`system` 表示「设置 → 外观 → 候选字体」里选的字体（没选就是系统字体）；一个都没装时也用它。
 - 用户在设置里选了字体时，`text` 下的 `family` 和 `candidate`、`annotation`、`index`、`preedit` 上写的 `family` 都让给那个字体；别的样式（标语、装饰字）照主题写的。
 - 字体名写字族名，即系统字体列表里显示的英文名，如 `Songti SC`、`Microsoft YaHei`、`Georgia`。macOS 与 Windows 的字体不同，两边都要好看时把两边的名字都写上。
 - 字体里没有的字（比如英文字体遇到汉字）自动用系统字体补上。
@@ -226,6 +227,7 @@ themes/
 
 - `mode.input` 是当前语言的那个字：中、英、越（越南语）。注音、双拼这类打法看 `mode.scheme`。
 - `mode.english`：英文模式；`mode.traditional`：繁体输出；`mode.full_width`：标点是全角。前面加 `!` 表示「不是」。
+- `when` 一次写一个条件，`"a|b"` 表示有一个成立就行；要两个都成立，就在外面再套一个 `frame`，里外各写一个。写了不认识的条件，导入主题时会提示写在哪。
 - `mode.scheme` 是方案名，如「全拼」「小鹤双拼」「五笔（86） + 全拼」；写在 `when` 里表示「有方案名」。
 - 这几个节点放在窗口的 `children` 里；`children` 要整组写出来（只写新加的会把原来的内容整个换掉），可以从内置主题的 `theme.json` 复制一份再改。
 
@@ -264,17 +266,30 @@ themes/
 
 ## 悬浮状态条（Windows）
 
-Windows 屏幕右下角的悬浮状态条也可以按主题画，写法与候选窗口相同：在 `status` 下写 `root`，格子用 `repeat` 绑定 `cells` 一格一格展开（现在是「中 / 英」「标点」「符号面板」「设置齿轮」四格，点哪格就是切换哪一项）：
+Windows 桌面上的悬浮状态条写在 `status_bar` 下。第一格显示当前在打哪种语言，想换成别的字就写 `labels`：
+
+```json
+"status_bar": {
+  "labels": { "chinese": "CN", "english": "EN" }
+}
+```
+
+- 可以写 `chinese`（中文）、`english`（英文）、`vietnamese`（越南语）、`zhuyin`（注音），没写的显示「中」「英」「越」「注」。
+- 这一格按写的几个字里最宽的留位置，切换时状态条不会变长变短。
+- 要 0.4.2 或更新的青简。`status_bar` 以前叫 `status`（文件叫 `status.json`），旧名字照样能用；还要给更早的青简用的主题请写旧名字。
+- 「渲染引擎」选了系统绘制时，状态条不按主题画，字也不换。
+
+整条状态条的样子也可以自己画，写法与候选窗口相同：在 `status_bar` 下写 `root`，格子用 `repeat` 绑定 `cells` 一格一格展开（现在是「中 / 英」「标点」「符号面板」「设置齿轮」四格，点哪格就是切换哪一项）：
 
 ```json
 "components": {
-  "status-cell": { "type": "frame", "padding": [4, 8], "children": [
+  "status-cell": { "type": "frame", "padding": [4, 8, 4, 8], "children": [
     { "type": "text", "bind": "text", "font": "candidate",
       "color": { "if": "emphasized", "then": "@status_accent", "else": "@gloss" } },
     { "type": "icon", "icon": "gear", "when": "gear", "size": 15, "color": "@gloss" }
   ] }
 },
-"status": {
+"status_bar": {
   "root": { "type": "frame", "fill": "@surface", "radius": 8, "children": [
     { "type": "frame", "width": 24, "height": 24, "fill": { "image": "images/sakura.svg" } },
     { "type": "repeat", "bind": "cells", "component": "status-cell" }
@@ -282,10 +297,10 @@ Windows 屏幕右下角的悬浮状态条也可以按主题画，写法与候选
 }
 ```
 
-- 每一格里可用：`text`（这一格的文字）、`emphasized`（当前生效的模式或全角标点）、`gear`（设置齿轮那一格）、`first` / `last`。
+- 每一格里可用：`text`（这一格的文字，第一格是 `labels` 换过的）、`emphasized`（当前生效的模式或全角标点）、`gear`（设置齿轮那一格）、`first` / `last`。
 - 整条状态条也能用「显示输入状态」里的 `mode.english` 等，自己决定画什么。
 - 格子之间可以夹装饰，点到装饰算前一格。
-- 不写 `root` 时状态条按原来的样子画，只用 `status` 里的颜色与尺寸。macOS 没有悬浮状态条。
+- 不写 `root` 时状态条按原来的样子画，只用 `status_bar` 里的颜色与尺寸。macOS 没有悬浮状态条。
 
 ## 符号面板
 

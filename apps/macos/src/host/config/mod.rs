@@ -6,8 +6,8 @@ mod watch;
 pub(super) use text_replacements::TextReplacement;
 pub(super) use watch::ConfigWatch;
 
-use qingjian_platform::Config;
-use qingjian_render::TextSizes;
+use qingjian_platform::{Config, FontSlot};
+use qingjian_render::{TextSizes, TextWeights, UserFonts};
 
 use super::init::{glossary_files, glossary_path, load_english_glossary, load_glossary};
 use super::*;
@@ -35,11 +35,14 @@ impl Host {
             crate::imk::accessibility::request_if_missing();
         }
         self.apply_custom_phrases(&config);
+        self.engine.set_blocked_words(config.blocked_words.clone());
         self.reload_chinese_glossary_if_changed(force);
         self.engine.set_mode_keys(config.shortcut.mode);
         self.engine.set_chinese_first(config.general.chinese_first);
         self.engine
             .set_spelling_correction(config.general.spelling_correction);
+        self.engine
+            .set_misreading_correction(config.general.misreading_correction);
         self.engine
             .set_zero_initial_abbreviation(config.general.zero_initial_abbreviation);
         self.engine
@@ -82,7 +85,6 @@ impl Host {
             .set_calendar_shortcuts(config.general.calendar_shortcuts);
         self.engine
             .set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
-        self.aux_code_show = config.general.aux_code_show;
         if force || self.applied_aux_code.as_ref() != Some(&config.aux_code) {
             self.reload_aux_codes();
         }
@@ -99,6 +101,8 @@ impl Host {
         self.engine
             .set_context_memory(config.model.context_memory_seconds);
         self.engine.set_learning(config.general.learning);
+        self.engine
+            .set_vocabulary_enabled(config.general.vocabulary);
         self.engine
             .set_auto_phrase(config.auto_phrase.enabled, config.auto_phrase.max_chars);
         logging::set_level(config.general.log_level);
@@ -164,7 +168,8 @@ impl Host {
             self.session.collapse();
         }
         self.grid_page_keys_by_row = config.general.grid_page_keys_by_row;
-        self.window.set_font(config.active_font());
+        self.window
+            .set_font(config.active_font(FontSlot::Candidate));
         self.themes.refresh();
         self.window.set_render_theme(self.render_theme(&config));
         self.window.set_renderer(config.general.renderer);
@@ -375,8 +380,6 @@ impl Host {
     }
 
     /// 激活期间的定时器每秒调一次：看配置文件与主题目录，再看学习数据要不要落盘。
-    /// 学习数据每 [`LEARNING_FLUSH_INTERVAL`] 落一次盘，进程被 launchd 杀掉时最多丢这么久；
-    /// 没有新数据时 flush 是空操作（各表按 dirty 位判断），不会每分钟碰一次磁盘。
     pub fn tick(&mut self) {
         self.reload_config_if_changed();
         // 用户主题目录里的 theme.json 改了就重读，当前主题当场换上（边改主题边看效果）
@@ -392,10 +395,7 @@ impl Host {
         if learned > 0 {
             tracing::info!(learned, "gloss fallback wrote personal glossary entries");
         }
-        if self.last_flush.elapsed() >= LEARNING_FLUSH_INTERVAL {
-            self.engine.flush_learning();
-            self.last_flush = std::time::Instant::now();
-        }
+        self.engine.flush_learning_when_due();
         if let Some(updates) = &self.updates {
             updates.poll(&self.settings.config().update);
         }
@@ -465,7 +465,7 @@ fn active_model_stamp(
     }
 }
 
-/// 按配置拼出渲染器主题：主题库里的基础主题叠加设置里的字号、候选字重、用户字体与动画开关。
+/// 按配置拼出渲染器主题：主题库里的基础主题叠加设置里的字号、字重、用户字体与动画开关。
 fn build_render_theme(
     themes: &qingjian_render::ThemeLibrary,
     config: &Config,
@@ -478,8 +478,16 @@ fn build_render_theme(
     themes
         .resolve(general.theme_id(), false)
         .with_text_sizes(sizes)
-        .with_candidate_weight(general.candidate_font_weight())
-        .with_user_font(!config.active_font().is_empty())
+        .with_text_weights(TextWeights {
+            candidate: general.candidate_font_weight(),
+            annotation: general.annotation_font_weight(),
+        })
+        .with_user_fonts(UserFonts {
+            candidate: config.active_font(FontSlot::Candidate).to_owned(),
+            candidate_latin: config.active_font(FontSlot::CandidateLatin).to_owned(),
+            annotation: config.active_font(FontSlot::Annotation).to_owned(),
+            annotation_latin: config.active_font(FontSlot::AnnotationLatin).to_owned(),
+        })
         .with_animations(general.animations)
 }
 

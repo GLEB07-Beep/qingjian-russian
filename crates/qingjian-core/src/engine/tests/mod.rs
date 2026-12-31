@@ -17,6 +17,7 @@ mod correction;
 mod cross_boundary_transpose;
 mod cursor;
 mod custom;
+mod digit_unit;
 mod direct_aux;
 mod email;
 mod emoji;
@@ -28,13 +29,17 @@ mod general;
 mod generated;
 mod gestures;
 mod held;
+mod homophones;
 mod learning;
 mod lookup;
+mod misreading;
 mod nine_key;
+mod nine_key_typo;
 mod p2c_placement;
 mod pairing;
 mod panel;
 mod panel_translate;
+mod perf_u_mode;
 mod polyphone;
 mod privacy;
 mod raw;
@@ -47,6 +52,7 @@ mod single_chars;
 mod spacing;
 mod spelling;
 mod split_reading;
+mod stroke;
 mod traditional;
 mod umlaut;
 mod vocabulary;
@@ -70,8 +76,13 @@ const SAMPLE: &str = "开发\tkai fa\t9000\n开发者\tkai fa zhe\t3000\n开饭\
 /// 带「时间」的小词库，试全拼出快捷写法。
 const KEYWORDS: &str = "时间\tshi jian\t12000\n是\tshi\t9000\n见\tjian\t5000\n";
 
+/// 样例拆字表与笔顺表。
+const SAMPLE_CHARS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/sample/chars");
+
 fn engine() -> Engine {
-    Engine::new(Dictionary::parse(SAMPLE).unwrap())
+    let mut engine = Engine::new(Dictionary::parse(SAMPLE).unwrap());
+    engine.set_char_tables(SAMPLE_CHARS);
+    engine
 }
 
 fn texts(input: &str) -> Vec<String> {
@@ -399,6 +410,15 @@ impl Learner for WordLearner {
             .get(&format!("{input}\t{text}"))
             .copied()
             .unwrap_or(0)
+    }
+
+    fn has_chinese_choice_for(&self, input: &str) -> bool {
+        self.choices.iter().any(|(key, count)| {
+            *count > 0
+                && key.split_once('\t').is_some_and(|(keys, text)| {
+                    keys == input && !text.bytes().any(|b| b.is_ascii_alphabetic())
+                })
+        })
     }
 
     fn unrecord_choice(&mut self, input: &str, _reading: &str, text: &str) {

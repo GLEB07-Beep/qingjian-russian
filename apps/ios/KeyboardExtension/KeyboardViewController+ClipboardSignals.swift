@@ -21,7 +21,22 @@ extension KeyboardViewController {
         }
     }
 
-    func checkClipboardOtpIfEligible() {
+    /// 等键盘显示、高度定下来再读剪贴板：读取可能弹出系统的粘贴授权框，主线程会一直停到用户选完。
+    func scheduleClipboardOtpCheck() {
+        otpCheckGeneration &+= 1
+        let generation = otpCheckGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.otpCheckGeneration == generation,
+                  self.view.window != nil,
+                  self.keyboardView.delegate === self else {
+                return
+            }
+            self.checkClipboardOtpIfEligible()
+        }
+    }
+
+    private func checkClipboardOtpIfEligible() {
         guard SharedStore.verificationClipboard, hasFullAccess, acceptsVerificationCode() else {
             keyboardView.hideOtpSuggestion()
             return
@@ -107,7 +122,7 @@ extension KeyboardViewController {
         }
         if event.phase == "finished" {
             keyboardView.refreshClipboard()
-            checkClipboardOtpIfEligible()
+            scheduleClipboardOtpCheck()
         }
     }
 
@@ -171,7 +186,15 @@ extension KeyboardViewController {
                 telemetry.peakFootprintMB
             )
         }
-        if telemetry.peakFootprintMB > 38.0 {
+        let curOverThreshold = telemetry.currentFootprintMB > 38.0
+        let newPeakJump = telemetry.peakFootprintMB > 38.0
+            && telemetry.peakFootprintMB >= Self.lastLoggedPeakFootprintMB + 1.0
+        let significantJump = telemetry.peakFootprintMB >= Self.lastLoggedPeakFootprintMB + 2.0
+        if (curOverThreshold || newPeakJump)
+            && (Self.lastHighFootprintLogTime == 0.0 || (now - Self.lastHighFootprintLogTime) >= 10.0 || significantJump)
+        {
+            Self.lastHighFootprintLogTime = now
+            Self.lastLoggedPeakFootprintMB = max(Self.lastLoggedPeakFootprintMB, telemetry.peakFootprintMB)
             os_log(
                 "High phys_footprint warning: cur=%.2f MB peak=%.2f MB",
                 log: Self.log,

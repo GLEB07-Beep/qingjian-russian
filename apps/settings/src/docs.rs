@@ -121,6 +121,12 @@ const LINKS: &[(PageId, &str, &str, &str)] = &[
     ),
     (
         PageId::Vocabulary,
+        "vocabulary.record",
+        "learning/vocabulary",
+        "",
+    ),
+    (
+        PageId::Vocabulary,
         "vocabulary.clear_book",
         "learning/vocabulary",
         "两个视图共用",
@@ -140,6 +146,12 @@ const LINKS: &[(PageId, &str, &str, &str)] = &[
     (
         PageId::Language,
         "language.english_mode",
+        "input/english-mode",
+        "进入英文模式",
+    ),
+    (
+        PageId::Language,
+        "language.mode_hint_at_caret",
         "input/english-mode",
         "进入英文模式",
     ),
@@ -232,6 +244,18 @@ const LINKS: &[(PageId, &str, &str, &str)] = &[
         "shortcuts.syllable_jump",
         "personalize/keys-settings",
         "按音节首字母跳光标（macOS、Windows）",
+    ),
+    (
+        PageId::Shortcuts,
+        "shortcuts.delete_syllable",
+        "personalize/keys-settings",
+        "删除音节与清空组句（macOS）",
+    ),
+    (
+        PageId::Shortcuts,
+        "shortcuts.cancel_composition",
+        "personalize/keys-settings",
+        "删除音节与清空组句（macOS）",
     ),
     (
         PageId::Shortcuts,
@@ -363,6 +387,7 @@ const PAGES: &[(PageId, &str, &str)] = &[
     (PageId::Blocked, "personalize/dictionaries", "屏蔽词"),
     (PageId::Dictionaries, "personalize/dictionaries", ""),
     (PageId::MoreDicts, "personalize/dictionaries", "下载词库"),
+    (PageId::MoreThemes, "personalize/appearance", "下载主题"),
     (PageId::Glossaries, "personalize/dictionaries", "下载词库"),
     (PageId::ChineseGloss, "learning/translation", "中文词条释义"),
     (PageId::Codes, "input/aux-code", "码表"),

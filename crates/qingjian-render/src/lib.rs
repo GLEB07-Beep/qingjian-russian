@@ -29,7 +29,10 @@ pub use material::{Material, MaterialBacking};
 pub use panel::{PanelCell, PanelFrame, PanelTranslate};
 pub use renderer::{
     HitRegion, HitTarget, MenuStyle, PanelHit, PreeditHit, Rendered, RenderedStatus, Renderer,
-    StatusCell,
+    StatusCell, StatusMode,
 };
 pub use theme::PanelCorners;
-pub use theme::{KeyboardColors, TextSizes, Theme, ThemeError, ThemeLibrary};
+pub use theme::{
+    KeyboardColors, TextSizes, TextWeights, Theme, ThemeError, ThemeLibrary, UserFonts,
+    decode_raster,
+};

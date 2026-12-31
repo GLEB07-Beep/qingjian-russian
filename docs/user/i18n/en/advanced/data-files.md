@@ -21,6 +21,7 @@ At the top:
 | File | Contents | Includes what you typed |
 |---|---|---|
 | `config.toml` | Settings; see [Editing the configuration file](config-file.md) | No |
+| `blocked-words.tsv` | Blocked words; see [Blocked words](../personalize/dictionaries.md#Blocked-words) | Words you blocked |
 | `custom-phrases.tsv` | Custom phrases; see [Custom phrases](../personalize/phrases.md) | Phrases you entered |
 | `chinese-gloss.tsv` | Chinese glosses you imported or entered; see [Chinese glosses](../learning/translation.md#Chinese-glosses) | Words and glosses you entered |
 | `.env` | The AI service key, only once you've entered one; readable only by your user account | No |
@@ -61,7 +62,7 @@ At the top:
 | `code_dicts/` | Imported shape-based dictionaries such as Wubi |
 | `codes/` | Imported auxiliary code tables |
 | `schemes/` | Custom double pinyin, shape-based and auxiliary code schemes; see [Custom schemes and code tables](custom-schemes.md) |
-| `themes/` | Custom themes; see [Custom themes](custom-themes.md) |
+| `themes/` | Downloaded, imported and custom themes; see [Custom themes](custom-themes.md) |
 
 `downloads/`: what you've downloaded in Settings (under `%LOCALAPPDATA%\Qingjian` on Windows).
 
@@ -76,7 +77,10 @@ At the top:
 | File | Contents |
 |---|---|
 | `dict-index.json` | The list of downloadable dictionaries fetched last time |
+| `theme-index.json` | The list of downloadable themes fetched last time |
+| `theme-images/` | Theme covers and pictures you've viewed |
 | `update.json` | When updates were last checked and the new version found |
+| `updates/` | The installer downloaded from Settings; deleted after it's installed |
 
 `clipboard/` holds the Qingjian Clipboard history and device sync data; see [Clipboard sync](../personalize/clipboard-sync.md).
 
@@ -88,7 +92,7 @@ To start your typing habits over, click 全部清空… (Clear All…) under 设
 
 导入、导出设置 (Import, export settings) under 设置 → 高级 (Settings → Advanced) saves your settings as a `.toml` file to import on the other computer:
 
-- The exported file leaves out custom phrases (imported and exported separately under 词库与短语 → 自定义短语), typing habits (which can be exported as `.qjz` under 词库与短语 → 输入习惯), the AI service key and the floating status bar's position on screen; importing keeps this computer's own values for those.
+- The exported file leaves out custom phrases and blocked words (imported and exported separately under 词库与短语 → 自定义短语 and 屏蔽词), typing habits (which can be exported as `.qjz` under 词库与短语 → 输入习惯), the AI service key and the floating status bar's position on screen; importing keeps this computer's own values for those.
 - Importing replaces the rest of the settings, and first saves the old configuration as `config.before-import.toml` in the same folder so you can copy it back. If the file's settings can't be read, nothing changes.
 - Export typing habits (including your own words) as `.qjz` under 词库与短语 → 输入习惯 and import the file on the same page on the other computer; it merges with what is already there.
 - Imported dictionaries, the vocabulary book, statistics and other data files aren't included; to move everything, fully quit Qingjian on both computers and copy the whole data folder (between the same version).

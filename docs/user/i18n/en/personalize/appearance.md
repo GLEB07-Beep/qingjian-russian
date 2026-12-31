@@ -27,10 +27,27 @@ On macOS, turn on Reduce transparency under System Settings → Accessibility �
 
 To make a theme of your own, see [Custom themes](../advanced/custom-themes.md); once you've added a finished theme, reopen Settings and it appears among the theme cards.
 
+### Download themes
+
+设置 → 外观 → 获取更多主题 (Settings → Appearance → Get More Themes) lists the themes on the [website](https://qingjian.app/themes), so you can download them without opening a browser.
+
+- **Find a theme**: search by name, author or description, or filter by style. Click a cover for larger pictures of the horizontal and vertical layouts, symbol panel, key hints and status bar, in light and dark.
+- **Download**: click 下载 (Download). The theme is applied as soon as it's downloaded; a line above the list lets you go back with 撤销 (Undo).
+- **Update**: when installed themes have new versions, the 获取更多主题 row shows how many. Inside, those themes come first; click 更新 (Update). Themes are never updated automatically.
+- **Needs a newer Qingjian**: if a theme says 需要 0.4.2+ (Needs 0.4.2+) or similar, update Qingjian before downloading it.
+
+The `.qjt` package is requested from Gitee and GitHub at the same time, downloaded from whichever answers first, and checked against its checksum.
+To install a package someone sent you, click 导入主题 (Import theme).
+
+### Remove themes
+
+Right-click a theme card and choose 移除 (Remove); 查看详情 (Details) has the same button. Built-in themes can't be removed.
+Downloaded themes are removed right away and can be downloaded again; themes you imported yourself ask for confirmation first. Removing the theme in use switches back to 青简绿.
+
 ## Layout
 
 - **Vertical or horizontal**: vertical shows one candidate per row; horizontal puts the candidates in one row, with only the highlighted candidate's gloss on a separate line below and the page number at the end of the row.
-- **List upward above the cursor**: when the input box is near the bottom of the screen and the candidate window goes above the cursor, candidates run bottom to top so 1 sits next to the text, and `↑` / `↓` follow the visual direction. Unticked by default (1 is always at the top); available on macOS and Windows (requires the Qingjian renderer on Windows).
+- **List upward above the cursor**: when the input box is near the bottom of the screen and the candidate window goes above the cursor, candidates run from bottom to top and `↑` / `↓` follow the visual direction. With the Qingjian renderer, the page controls move to the top and the pinyin line sits below the first candidate, near the cursor. Unticked by default (1 is always at the top); available on macOS and Windows (requires the Qingjian renderer on Windows).
 - **Candidates per page**: choose 1 to 9 under 设置 → 候选 (Settings → Candidates).
 - **Pinyin position**: inline and in the window, inline only, or in the window only. "Inline" shows the pinyin you're typing in the app's input box; terminals and some apps don't display inline pinyin well, so choose "in the window only" for them.
 
@@ -63,10 +80,20 @@ If you prefer candidates in a single colour, turn off 候选差异字高亮 (Hig
 ## Text
 
 - **渲染引擎 (Rendering engine)**: 青简渲染器 (Qingjian renderer, default) or system drawing. Themes, fonts, key hints and so on only apply with the Qingjian renderer.
-- **Font**: Follow theme by default (falling back to the system font when a theme does not specify one), and remembered **per theme**. Picking a custom font applies only to the current theme (overriding the theme's own body font such as 樱花's Songti or a theme's bundled pixel font, while decorative fonts such as 樱花's Georgia italic tagline stay as they are); switching to another theme or importing a new one keeps each theme's own font setting.
 - **Rare characters on Windows**: when the system's extended SimSun fonts are installed, the candidate window uses them automatically for rare characters. There is no need to change your theme or font. Characters not covered by the installed fonts may still appear as missing glyphs.
-- **Candidate size, gloss size**: the theme's sizes by default; 恢复主题字号与粗细 (Restore theme sizes and weight) goes back to them, and they then follow the new theme when you switch themes.
-- **Candidate text weight**: how bold candidates are, 100 thinnest, 400 regular, 500 medium, 700 bold, one step at a time; follows the theme by default and is restored together with the sizes. Only the candidate text changes; numbers, pinyin and glosses stay as they are. Applies with the Qingjian renderer on macOS and Windows; Linux uses Fcitx's own candidate panel.
+
+Candidates and glosses each have their own fonts, size and weight. They apply only with the Qingjian renderer. Linux uses Fcitx's own candidate panel, so they don't apply there.
+
+- **候选字体 (Candidate font)**: follows the theme by default (the system font when the theme doesn't set one). The font you pick replaces the theme's own body font, such as 樱花's Songti or a theme's bundled pixel font; decorative text such as 樱花's Georgia italic tagline stays as it is. Numbers, pinyin and page numbers use it too.
+- **候选英文字体 (Candidate Latin font)**: a separate font for Latin letters, digits and English punctuation in the candidate window; the same as the candidate font by default.
+- **译文字体 (Gloss font)**: changes glosses only; the same as the candidate font by default.
+- **译文英文字体 (Gloss Latin font)**: Latin letters, digits and English punctuation in glosses. By default it follows the gloss font if you picked one, otherwise the candidate Latin font.
+- **All four fonts are remembered per theme**: a font you pick applies only to the current theme; switching to another theme or importing a new one keeps each theme's own settings.
+- **Candidate size, gloss size**: the theme's sizes by default, following the new theme when you switch.
+- **Candidate weight, gloss weight**: 100 thinnest, 400 regular, 500 medium, 700 bold, one step at a time; both follow the theme by default. The candidate weight changes only the candidate text; numbers and pinyin stay as they are. If a font doesn't have a given weight, the nearest one is used.
+- **恢复主题字号与粗细 (Restore theme sizes and weight)**: there is one for candidates and one for glosses, and each restores only its own group; the fonts you picked stay.
+
+In the Windows Start menu and taskbar search, a gloss can use only one font: the first of the gloss Latin font, the gloss font, the candidate Latin font and the candidate font that has all of its characters. Candidate words there use only the candidate font.
 
 ## Motion
 

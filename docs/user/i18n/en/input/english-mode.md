@@ -11,7 +11,8 @@ description: "Entering English mode, changing or turning off the Chinese/English
   a quick press of `Caps Lock` then switches input methods and holding it still locks capitals; Qingjian's own English mode is no longer needed.
   You can also tick 单击 Shift (Tap Shift) under 切换键 (Switch key) in 设置 → 输入法切换 (Settings → Input Method Switching): a tap of `Shift` (press and release on its own) then switches between Chinese and English.
   Holding `Shift` for more than 0.3 seconds before releasing it doesn't count as a tap, so selecting text with Shift held doesn't switch. Leave it off if you often hit Shift by accident while typing. Once it's on, `Caps Lock` only controls capitals, so with it lit you type capital letters directly.
-  A 中 / 英 hint flashes in the top-right corner of the screen when you switch (with Tap Shift on, toggling `Caps Lock` flashes 大写 / 小写, capitals / lowercase).
+  By default, a 中 / 英 hint flashes in the top-right corner of the screen when you switch (with Tap Shift on, toggling `Caps Lock` flashes 大写 / 小写, capitals / lowercase).
+  Turn on 切换提示跟随光标 (Show mode changes at the caret) under Input Method Switching to show 中, 英 or 越 in the candidate theme colors below the caret, or above it if space is tight. If the app doesn't report a caret position, the hint stays at the top right. Caps Lock case hints stay there too.
   With 英文模式 (English mode) turned off in 设置 → 输入法切换 (Settings → Input Method Switching), input stays in Chinese and `Caps Lock` only controls capitals.
   **Tapping Shift while typing pinyin**: the letters you've typed are committed as they are (`nihao` → `nihao`) and English mode starts, so you don't need to press Enter first.
 - **Windows**: tap `Shift` (press and release on its own, without another key) to switch between Chinese and English. The taskbar shows 中 or 英 to match, and A while Caps Lock is on.
@@ -96,6 +97,7 @@ You don't need to switch in Chinese mode:
     In full pinyin, a complete English word such as `token` can rank ahead of a spelling correction. For example, `huixiaohaoduoshaotoken` can give 会消耗多少token. Even after you commit `in`, `douin` can still be corrected to 抖音.
   - **English at the start**: `firefoxliulanqi` → Firefox浏览器, `wifimima` → WiFi密码, `githubzhanghao` (Xiaohe `githubvhhc`) → GitHub账号. The English word itself is also offered; picking it commits only the English part and leaves the pinyin in the composition. When the English word at the start can itself be read as pinyin (chang in `changju`, size in `sizeyunsuan`), the input is treated as pinyin and not split.
   - The English word has to be in the word list (words you've typed in English mode count). Input like `database`, which can also be read as pinyin, is ranked by how natural each reading is; short words like `fan` and `to` are treated as pinyin, and so is anything in shuangpin that decodes completely (Xiaohe `make` is ma ke). English words in the middle of a sentence, as in `wozaidebugzhege`, aren't supported yet (commit the Chinese before it first, then type the English word).
+  - Once you've picked Chinese for a given string of letters (full pinyin or initials), that string reads as Chinese from then on: `kanjune` first gives 看June, and after you pick 看剧呢 once, it comes first. This applies only to that exact string, and a wrong pick that you delete and retype doesn't count.
 - **Words made of a letter plus Chinese characters** are typed as "letter + pinyin": `cpan` → C盘, `bzhan` → B站, `txu` → T恤, `agu` → A股, `xguang` → X光.
   Since `u` is the prefix for asking about characters, type U盘 as `youpan` (same sound as 优盘; U盘 comes first). These words also work in sentences: `wozaibzhan` → 我在B站.
 - If you don't want English words in Chinese mode, turn off 打拼音时也给英文词 (English words while typing pinyin) under 设置 → 候选 (Settings → Candidates); English mode isn't affected.
@@ -103,6 +105,7 @@ You don't need to switch in Chinese mode:
 
 By default, `Shift + letter` while typing pinyin types English temporarily: the pinyin is committed first and the capital letter is output as typed.
 If you change Shift + 字母 (Shift + letter) in 设置 → 输入法切换 (Settings → Input Method Switching) to 进组句 (Join the input), the capital letter takes part in the pinyin as lowercase, so `Cpan` gives C盘 just like `cpan`.
+On macOS, capitals typed with `Caps Lock` on in Chinese mode are still committed directly, whatever this setting is.
 
 Typing a symbol like `-` `/` `@` switches to direct English input, so you can type strings with symbols such as `no-way`; see [Punctuation, symbols and emoji](punctuation.md#Typing-punctuation-while-typing-pinyin).
 
@@ -118,7 +121,7 @@ If the 中 / 英 indicator on the taskbar is easy to miss, you can open a floati
 
 | Cell | Shows | Click to |
 | --- | --- | --- |
-| `中` / `注` / `英` | The current mode (注 for Dachen Zhuyin; double pinyin and Wubi show something like 中 · 小鹤双拼) | Switch Chinese / English; always 中 when English mode is off |
+| `中` / `注` / `英` / `越` | The current mode (注 for Dachen Zhuyin, 越 for [Vietnamese](vietnamese.md)) | Switch Chinese / English; always 中 when English mode is off |
 | `，。` / `,.` | Whether punctuation is full-width or half-width in the current mode; Chinese and English each keep their own | Switch full-width / half-width for the current mode |
 | `符` | | Open the [symbol panel](punctuation.md#Symbol-panel) |
 | ⚙ | | Open Settings |

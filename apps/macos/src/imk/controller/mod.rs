@@ -5,7 +5,7 @@
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, sel};
+use objc2::{DefinedClass, define_class, msg_send, sel};
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSMenu};
 use objc2_foundation::{NSObjectProtocol, NSString, NSUInteger};
 use objc2_input_method_kit::{IMKInputController, IMKServer};
@@ -24,10 +24,13 @@ mod command;
 mod commit;
 mod digits;
 mod display;
+mod edit;
 mod enter_translation;
 mod navigation;
 mod pairing;
 mod panel;
+#[cfg(test)]
+mod tests;
 mod text;
 mod trace;
 mod translate;
@@ -37,7 +40,7 @@ use digits::{digit_key, digit_offset};
 
 pub use click::{
     click, commit_pending_after_switch, menu_items, menu_pick, panel_mouse,
-    panel_translation_changed,
+    panel_translation_changed, show_pending_hint,
 };
 
 define_class!(
@@ -47,7 +50,7 @@ define_class!(
     #[unsafe(super(IMKInputController))]
     // 名字要和 Info.plist 的 InputMethodServerControllerClass 一致
     #[name = "QingjianInputController"]
-    #[ivars = ()]
+    #[ivars = edit::Editing]
     pub struct QingjianInputController;
 
     impl QingjianInputController {
@@ -59,8 +62,8 @@ define_class!(
             delegate: Option<&AnyObject>,
             client: Option<&AnyObject>,
         ) -> Option<Retained<Self>> {
-            tracing::info!("新建输入会话");
-            let this = this.set_ivars(());
+            tracing::info!("new input session");
+            let this = this.set_ivars(edit::Editing::default());
             unsafe { msg_send![super(this), initWithServer: server, delegate: delegate, client: client] }
         }
 
@@ -220,7 +223,6 @@ define_class!(
                     h.forget_osd_state();
                     h.engine.break_chain();
                     h.engine.flush_learning();
-                    h.last_flush = std::time::Instant::now();
                 });
             });
             if done.is_none() {
@@ -274,6 +276,7 @@ impl QingjianInputController {
         if host::with(|h| h.shift_event(key, down)).unwrap_or(false) {
             click::commit_raw_after_switch();
             self.commit_vietnamese(client);
+            show_pending_hint();
         }
     }
 
@@ -302,6 +305,9 @@ impl QingjianInputController {
         if crate::imk::synthetic::take_pending_key(key) {
             return false;
         }
+        if self.ivars().blocks_repeat(key, event.isARepeat()) {
+            return true;
+        }
         let pressed = Modifiers {
             option,
             shift,
@@ -313,6 +319,7 @@ impl QingjianInputController {
         if host::with(|h| h.note_key(key)).unwrap_or(false) {
             self.commit_vietnamese(client);
             self.commit_raw(client);
+            show_pending_hint();
         }
         // 独立输入法也复用候选译词快捷键。必须放在语言专用分派之前，否则越南语看到 Command / Control
         // 会先结束整段并把事件交给应用，Command+1 永远到不了共同快捷键。
@@ -326,11 +333,11 @@ impl QingjianInputController {
         {
             let (first, second) = host::with(|h| h.translation_keys).unwrap_or_default();
             if pressed == first {
-                tracing::info!(digit, sense = 0, "独立输入法译词快捷键命中");
+                tracing::info!(digit, sense = 0, "independent input translation shortcut");
                 return self.handle_translation_key(digit, 0, client);
             }
             if pressed == second {
-                tracing::info!(digit, sense = 1, "独立输入法译词快捷键命中");
+                tracing::info!(digit, sense = 1, "independent input translation shortcut");
                 return self.handle_translation_key(digit, 1, client);
             }
         }
@@ -414,11 +421,15 @@ impl QingjianInputController {
             host::with(|h| h.toggle_punctuation());
             return true;
         }
-        // 修饰键 + 数字：按配置的两组组合上屏第一 / 第二个译词（缺省 ⌥ 与 ⇧⌥）。
-        // 只在组句中认：不在组句时 ⇧4 就是 `$`，得走下面的标点转换（中文模式出 ￥、⇧6 出 ……、⇧1 出 ！），
-        // 以前在这里被截走后原样还给应用，全角转换就没机会做了。
-        // 表达式模式（`v2^3`）里 ⇧+数字打的是 `^ * ( )`，不当快捷键
         let composing = host::with(|h| !h.engine.composition().is_empty()).unwrap_or(false);
+        // 和按词跳一样，显式配置的组句编辑键优先于候选导航和 Ctrl + 首字母跳转。
+        if composing
+            && !pressed.is_empty()
+            && let Some(ch) = typed.as_deref().and_then(|t| t.chars().next())
+            && self.try_edit(key, pressed, ch, client)
+        {
+            return true;
+        }
         // 按词跳快捷键（`[shortcut] next_word`，缺省 ⌃V）：只在组句时拿走；首选是整句时定住第一个词，
         // 跳不动也吃掉，避免组句中误触发应用快捷键。
         if composing
@@ -439,6 +450,10 @@ impl QingjianInputController {
             }
             return true;
         }
+        // 修饰键 + 数字：按配置的两组组合上屏第一 / 第二个译词（缺省 ⌥ 与 ⇧⌥）。
+        // 只在组句中认：不在组句时 ⇧4 就是 `$`，得走下面的标点转换（中文模式出 ￥、⇧6 出 ……、⇧1 出 ！），
+        // 以前在这里被截走后原样还给应用，全角转换就没机会做了。
+        // 表达式模式（`v2^3`）里 ⇧+数字打的是 `^ * ( )`，不当快捷键
         let expression = composing && host::with(|h| h.engine.expression_mode()).unwrap_or(false);
         if composing
             && !expression
@@ -447,11 +462,11 @@ impl QingjianInputController {
         {
             let (first, second) = host::with(|h| h.translation_keys).unwrap_or_default();
             if pressed == first {
-                tracing::info!(digit, sense = 0, "译词快捷键命中");
+                tracing::info!(digit, sense = 0, "translation shortcut");
                 return self.handle_translation_key(digit, 0, client);
             }
             if pressed == second {
-                tracing::info!(digit, sense = 1, "译词快捷键命中");
+                tracing::info!(digit, sense = 1, "translation shortcut");
                 return self.handle_translation_key(digit, 1, client);
             }
         }
@@ -462,6 +477,7 @@ impl QingjianInputController {
                 (0..h.session.layout.len())
                     .any(|index| h.session.layout.candidate(index).is_some()),
                 h.layout,
+                h.candidates_reversed(),
                 pressed,
                 typed.as_deref().and_then(|t| t.chars().next()),
             )
@@ -579,7 +595,9 @@ impl QingjianInputController {
         }
         let keypad = is_keypad_key(key);
         match event.characters() {
-            Some(text) if !text.is_empty() => self.handle_text(&text.to_string(), keypad, client),
+            Some(text) if !text.is_empty() => {
+                self.handle_text(&text.to_string(), keypad, flags, client)
+            }
             _ => false,
         }
     }

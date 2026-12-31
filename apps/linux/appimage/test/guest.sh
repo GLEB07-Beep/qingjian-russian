@@ -21,23 +21,42 @@ chmod 700 "$XDG_RUNTIME_DIR"
 data="$HOME/.local/share" config="$HOME/.config"
 
 if version=$("$app" --version 2>&1); then pass "--version：$version"; else fail "--version：$version"; fi
-out=$("$app" install 2>&1) && code=0 || code=$?
-case "$expect" in
-  fcitx5-too-old)
-    if [[ $code != 0 && "$out" == *"青简要 5.1.8"* ]]; then pass "Fcitx5 太旧时拒装：$out"; else fail "Fcitx5 太旧时应拒装（退出码 $code）：$out"; fi
-    exit "$status" ;;
-  glibc-too-old)
-    if [[ $code != 0 && "$out" == *"glibc 2.41"* ]]; then pass "glibc 太旧时拒装：$out"; else fail "glibc 太旧时应拒装（退出码 $code）：$out"; fi
-    exit "$status" ;;
-esac
-[[ $code == 0 ]] && pass "install" || { fail "install（退出码 $code）：$out"; exit 1; }
-
 addon="$data/fcitx5/addon/qingjian.conf"
 autostart="$config/autostart/qingjian-server.desktop"
 desktop="$data/applications/qingjian-settings.desktop"
+extension="$data/gnome-shell/extensions/qingjian@qingjian.local"
+system_extension=/usr/share/gnome-shell/extensions/qingjian@qingjian.local
+
+if [[ "$expect" != ok ]]; then
+  out=$("$app" install 2>&1) && code=0 || code=$?
+  case "$expect" in
+    fcitx5-too-old)
+      if [[ $code != 0 && "$out" == *"青简要 5.1.8"* ]]; then pass "Fcitx5 太旧时拒装：$out"; else fail "Fcitx5 太旧时应拒装（退出码 $code）：$out"; fi
+      exit "$status" ;;
+    glibc-too-old)
+      if [[ $code != 0 && "$out" == *"glibc 2.41"* ]]; then pass "glibc 太旧时拒装：$out"; else fail "glibc 太旧时应拒装（退出码 $code）：$out"; fi
+      exit "$status" ;;
+  esac
+fi
+
+# 镜像里预置了发行包装的扩展
+out=$("$app" install 2>&1) && code=0 || code=$?
+if [[ $code != 0 && "$out" == *'先用包管理器卸载'* && -f "$system_extension/metadata.json" ]]; then
+  pass '有发行包装的青简时拒装，不动系统目录'
+else
+  fail "有发行包装的青简时应拒装（退出码 $code）：$out"
+fi
+rm -rf "$system_extension"
+out=$("$app" install 2>&1) && code=0 || code=$?
+[[ $code == 0 ]] && pass "install" || { fail "install（退出码 $code）：$out"; exit 1; }
 for file in "$addon" "$data/fcitx5/inputmethod/qingjian.conf" "$desktop" "$autostart" "$data/icons/hicolor/48x48/apps/qingjian.png"; do
   [[ -f "$file" ]] || fail "没装出 $file"
 done
+if [[ -f "$extension/metadata.json" && -f "$extension/service.js" ]]; then
+  pass 'GNOME Shell 50 Wayland 扩展已安装'
+else
+  fail 'GNOME Shell 扩展文件未安装'
+fi
 library=$(sed -n 's/^Library=//p' "$addon")
 [[ -f "$library.so" ]] && pass "插件拷到 $library.so" || fail "addon 的 Library=$library 指的文件不在"
 if command -v desktop-file-validate >/dev/null; then
@@ -161,6 +180,7 @@ out=$("$app" uninstall 2>&1) && pass "uninstall" || fail "uninstall：$out"
 for file in "$addon" "$autostart" "$desktop" "$library.so" "$data/icons/hicolor/48x48/apps/qingjian.png"; do
   [[ ! -e "$file" ]] || fail "卸载后还在：$file"
 done
+[[ ! -e "$extension/metadata.json" ]] || fail '卸载后 GNOME Shell 扩展还在'
 server_exe >/dev/null && fail "卸载后 Server 还在跑：$(server_exe)" || pass "卸载后 Server 停了、文件删了"
 [[ -d "$data/qingjian" || -f "$config/qingjian/config.toml" ]] && pass "用户数据保留" || fail "用户数据目录没了"
 exit "$status"

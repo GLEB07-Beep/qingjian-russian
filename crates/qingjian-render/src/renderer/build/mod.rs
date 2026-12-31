@@ -21,9 +21,10 @@ use crate::theme::file::node::{BorderSpec, BoxSpec, EffectSpec, NodeKind, NodeSp
 use crate::theme::file::{ColorSpec, FontRef};
 use bamboo_slip::RenderError;
 use bamboo_slip::{Effect, Scene, Visual};
-use bamboo_slip::{TextPainter, TextStyle};
+use bamboo_slip::{FontSpec, TextPainter, TextStyle};
 
 use context::Context;
+pub(crate) use context::is_condition;
 pub(super) use frame::resolve_fill;
 
 pub(super) struct Builder<'a> {
@@ -109,10 +110,13 @@ impl Builder<'_> {
             Layout::Horizontal => &windows.horizontal,
             Layout::Strip => &windows.strip,
         };
-        self.root(spec, Context::new(&clip::shown(frame)))
+        let shown = clip::shown(frame);
+        let mut ctx = Context::new(&shown);
+        ctx.reverse_vertical = layout == Layout::Vertical && frame.reversed;
+        self.root(spec, ctx)
     }
 
-    /// 状态条的根节点（主题写了 `status.root`）：格子按 `cells` 展开，各格的盒子记在 [`Self::cell_nodes`]。
+    /// 状态条的根节点（主题写了 `status_bar.root`）：格子按 `cells` 展开，各格的盒子记在 [`Self::cell_nodes`]。
     pub(super) fn status(
         &mut self,
         spec: &NodeSpec,
@@ -195,7 +199,7 @@ impl Builder<'_> {
                     return Ok(());
                 };
                 let mut order: Vec<usize> = (0..rows.len()).collect();
-                if ctx.frame.reversed {
+                if ctx.frame.reversed && !ctx.reverse_vertical {
                     order.reverse();
                 }
                 for i in order {
@@ -281,7 +285,11 @@ impl Builder<'_> {
     }
 
     fn text_style(&self, font: &FontRef, color: bamboo_slip::Color) -> TextStyle {
-        let spec = self.theme.font_ref(font);
+        self.styled(self.theme.font_ref(font), color)
+    }
+
+    /// `spec` 是点，换成像素。
+    fn styled(&self, spec: FontSpec, color: bamboo_slip::Color) -> TextStyle {
         TextStyle::new(
             spec.scaled(self.scale),
             spec.size,

@@ -43,12 +43,12 @@
   偏好设置里看 / 清个人释义表、导入词库时批量预填
 - [ ] 本地整句模型的结果偶尔赶不上空格（Linux，2026-10-16）：FreeBSD 端到端 Plasma · Firefox 的 `firefoxliulanqi`，修「只认最新请求」前 8 遍里 2 遍、修后 9 遍里 1 遍
   按空格时整句还没换上来（上屏「勠」）；同一台虚拟机里生成只要 100–136 ms，不是慢。要 Server 的调试日志才看得清时序，见下一条
-- [ ] Linux Server 的日志级别写死成 info（`main.rs` 的 `with_env_filter("info")`），配置里的 `log_level = "debug"` 不起作用
+- [x] Linux Server 的日志级别写死成 info：已改为可热重载 `EnvFilter`，支持 `RUST_LOG` 与配置 `[general] log_level` 热更新
 - [ ] 本地整句模型的同步 / 异步结果不完全一致（2026-10-16 用 docs/user 抽的 635 句量：首选一致 629、候选列表完全一致 582，差在第 2 位以后）；
   neural-rescoring.md 记的是 300 句逐句一致。修「只认最新请求的结果」前后都是这个数，不是它引入的；先查是缓存条件还是生成时机
 - [ ] 候选窗口里超长释义要截断（CEDICT 表时 你 那条能拉到整屏宽；LLM 表已短，仍要兜底）
 - [ ] 翻译选中文字：译文很长时候选窗口的折行（读不到选区的提示已做）
-- [ ] 英文模式候选：把数据包的误拼对照表（typos，10 万对）喂进纠正，技术词（kubectl）没有 wordfreq 词频要给底值，两处编辑的纠正
+- [ ] 英文模式候选：8 字母及以上常用长词的两处编辑兜底纠错已做；还差把数据包的误拼对照表（typos，10 万对）喂进纠正，技术词（kubectl）没有 wordfreq 词频要给底值
 - [ ] 全角 / 半角切换，`。` 与 `．`（`-` `=` 非组句时的行为 2026-09-15 已定：仍是半角，但改由壳自己插入，
   不再靠放行——放行在部分宿主里到不了应用，见 `candidate-ui.md` 的标点一节）
 - [ ] 快捷短语（`i` 前缀）：编码 → 短语表，用户可增删
@@ -57,7 +57,7 @@
 - [x] 双拼方案数据化：用户在 `schemes/<id>/scheme.toml` 写 `type = "shuangpin"` 就是一套方案，可拿内置方案当底子只改几个键（2026-10-20；Linux 于 2026-11-05 接入）
 - [ ] 双拼解码支持同码出多个读音——小浪的 `lk`（lai / lia）、`nm`（niang / nen）、`dk`（dai / dia）、`un`（en / eng）现在只解第一个，做完去掉 `every_syllable_round_trips` 里小浪的四个例外（#129）
 - [ ] 辅码（issue #8，设计见 [docs/design/aux-code.md](../design/aux-code.md)）：触发键（缺省 `;`，与「非拼音键进直输段 / 全角标点」排优先级）与逐键即筛、词级过滤、辅码态隐藏无码词；码表走 Rime yaml 导入（`columns` 必须解析、`import_tables` 跨文件合表、「有词无码」行要报警）；码表存**独立码索引**（两段式查询，别复用词库 Slot）；
-  原生表只带笔画（CNS11643 笔顺 + 大陆序覆盖表 `dict-convert stroke`，艹 3 / 辶 3 / 阝 2）；设置界面加「辅码」页（macOS 偏好设置 / Windows 设置程序：触发键、显示码、码表列表、导入）；第三方形码表（小鹤形 / 自然码形）不随包，走引导导入
+  原生表只带笔画（国标笔顺，`dict-convert stroke`）；设置界面加「辅码」页（macOS 偏好设置 / Windows 设置程序：触发键、显示码、码表列表、导入）；第三方形码表（小鹤形 / 自然码形）不随包，走引导导入
   - [ ] 整句 + 辅码：引导键辅码态仍只出词候选（`dongguaxigua;ppph` 暂不出整句）；双拼直接辅码（#327）已将逐字辅码约束接入字节偏移整句词图（`direct_aux.rs` / `LatticeEdge::aux`）
 - [ ] 敲错边收尾：敲错四类代价与整段纠错代价 2026-09-12 已在冻结日志（12886 条可评）上扫过，都在峰上，不改（`docs/notes/constant-sweep.md`）；
   个人折扣上限（3）回放从零学分不出好坏，等 `user-typos.tsv` 能带进回放（`--user-dict`）再看；
@@ -137,7 +137,7 @@
     模型单文件 `.qjm` 已做（2026-09-12，复用 `.qj` 容器 `Kind::Model`，`find_model` 先 `.qjm` 再三件套目录，`pack model` / `tools/release/pack-model.sh`，
     data Release 传 `model.qjm`，bundle.sh / qingjian.iss 只带一个文件），待 mac 与 box 真机各装一次验加载与重排；
     密码框已按 TSF 规范做（2026-09-12）：`KEYBOARD_DISABLED` compartment 整键放行不组句，`IS_PRIVATE` / 密码 / PIN 输入范围为私密（组句但不学不记不发云端，`ClientMessage::Privacy` → `Engine::set_private`），box 真机验过：Edge 密码框整键放行；InPrivate 网页文本框报 `IS_SEARCH` 不报 `IS_PRIVATE`，私密路径只靠单测覆盖；CI 两个 job 都从 `data` Release 取 `model.qjm`（已做）。
-- [ ] Linux Fcitx5 后续（默认面板与手动安装已实现）：native Wayland 验证、Server 自绘 / GNOME 位图、神经重排、自动启动与打包；配置同步、跨平台词库
+- [~] Linux Fcitx5 自绘候选窗：qingjian-render FFI、X11/XWayland 与 GNOME Shell 50 Wayland 已接通，AppImage / 源码 / tar / deb / rpm 构建路径已更新；待 GNOME Shell 50 真会话验收，其他 Wayland 桌面保留默认面板
 - [~] Linux 双框架（装的时候认 fcitx5 还是 IBus，两个都支持）：IBus 前端 `apps/linux/ibus` 已能用——
   socket 客户端、按键翻译、D-Bus 层（按键 / 焦点 / 重置 / 面板三样）都通了，对着真 ibus-daemon 验过。还差：
   - 密码框与私密输入：`SetContentType` 的映射写了但**没验过**（测试里 IBus 一次都没调它），要找个真密码框试；验法见 [notes/linux-dual-frontend.md](../notes/linux-dual-frontend.md)
@@ -164,6 +164,7 @@
   - [ ] Ctrl + Shift + F 切换简繁输出：macOS、Linux
   - [ ] 双拼键位提示：Linux
   - [ ] 拼音行显示声调：Linux
+  - [ ] 候选差异字高亮：Linux
   - [ ] 知意按电源自动切档：Windows、Linux
   - [ ] 青简剪贴板：Linux
   - [ ] v 模式参数 `cb` 读系统剪贴板：macOS、Linux
@@ -171,7 +172,10 @@
   - [ ] 组句时切换单字模式：macOS、Linux
   - [ ] 组句时按词跳：Linux
   - [ ] 按音节首字母跳光标：Linux
+  - [ ] 删除音节与清空组句：Windows、Linux
   - [ ] 成对符号自动补全：Linux
+  - [ ] 竖排在光标上方时倒着排：Linux
+  - [ ] 候选窗口动画：Linux
   - [ ] 发音（朗读高亮的候选）：macOS、Linux
   - [ ] 以词定字快捷键：macOS
 - [ ] 剪贴板局域网同步：Linux；扫码配对、Android 全屏霓虹灯、蓝牙兜底
@@ -183,7 +187,7 @@
   - 第一排 QW ER TY UI OP，键角 1～5；第二排 AS DF GH JK L，键角 6～0（上滑输入打数字）
   - 第三排 Shift、ZX CV BN M、删除，四个字母键键角 ~ ! @ ?
   - 最下一排与全键盘相同（符号、123、空格、中英、回车）
-- [ ] 安卓手写与笔画输入：常有人问，先评估再定
+- [ ] 手机手写输入：常有人问，先评估再定（笔画键盘已有）
 - [ ] 五笔（86 版）：方案与分期见 [wubi.md](wubi.md)，第一期 Core + CLI + Windows；
   `[general] scheme` 收敛与配置迁移一起做（顺带解掉〇里的「配置文件版本迁移」）
 - [ ] 自定义形码方案：Core / 平台 / CLI / Windows / macOS / 新版设置程序已做（2026-10-20，见 [wubi.md](wubi.md) 五之三），

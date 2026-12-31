@@ -11,7 +11,6 @@
 //!
 //! 这一层只管「窗口」：命中区的点击回 Server（[`CandidateHit`]），选词仍走 Server 那条链路。
 
-mod monitor;
 pub(crate) mod paint;
 
 use std::cell::{Cell, RefCell};
@@ -33,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, Result, w};
 
 use qingjian_platform::protocol::{CandidateHit, CandidateSkin, Frame, InputSettings};
-use qingjian_platform::{Appearance, LayoutMode};
+use qingjian_platform::{Appearance, LayoutMode, monitor};
 
 use super::dll_instance;
 use super::log::log;
@@ -42,9 +41,6 @@ use super::window_class::WindowClass;
 
 const CLASS_NAME: PCWSTR = w!("QingjianTsfCandidateWindow");
 static CLASS: WindowClass = WindowClass::new();
-
-/// 光标行与候选窗之间的间隙（逻辑像素），与 Server 候选窗一致。
-const CARET_GAP: i32 = 2;
 
 /// 系统界面宿主的进程名白名单（小写）：开始屏幕 / 任务栏搜索 / Shell 浮层。
 const SHELL_PROCS: &[&str] = &[
@@ -69,6 +65,9 @@ pub(crate) struct Style {
     /// 候选字字重；`None` 用常规字重。
     pub weight: Option<u16>,
 
+    /// 译文字重；`None` 用常规字重。
+    pub annotation_weight: Option<u16>,
+
     /// 竖排窗口在光标上方时倒着排。
     pub reverse_above: bool,
 
@@ -82,6 +81,7 @@ impl Default for Style {
             candidate: 0.0,
             annotation: 0.0,
             weight: None,
+            annotation_weight: None,
             reverse_above: false,
             skin: None,
         }
@@ -95,6 +95,7 @@ impl Style {
             candidate: input.candidate_font_size.get().unwrap_or(0.0),
             annotation: input.annotation_font_size.get().unwrap_or(0.0),
             weight: input.candidate_weight,
+            annotation_weight: input.annotation_weight,
             reverse_above: input.reverse_above,
             skin: input.candidate_skin.clone(),
         }
@@ -278,12 +279,14 @@ impl CandidateWindow {
             self.hide();
             return;
         };
-        let (x, y) = place(anchor, size);
+        // 内容区外没有投影
+        let placed = monitor::place_beside_caret(anchor, size, (0, 0));
+        let origin = placed.rect.origin_px();
 
         // 「竖排在光标上方时倒着排」：第一项贴着光标。倒排不改尺寸，量完再定。
         let vertical = self.view.borrow().layout == LayoutMode::Vertical;
         self.view.borrow_mut().reversed =
-            self.style.borrow().reverse_above && vertical && y < anchor.top;
+            self.style.borrow().reverse_above && vertical && placed.above;
 
         let first = !self.visible.get();
         let started = std::time::Instant::now();
@@ -291,7 +294,7 @@ impl CandidateWindow {
             self.hide();
             return;
         };
-        if let Err(error) = paint::canvas::present(self.hwnd, &canvas, (x, y)) {
+        if let Err(error) = paint::canvas::present(self.hwnd, &canvas, origin) {
             log(&format!("tsf candidate present failed: {error}"));
             self.hide();
             return;
@@ -299,7 +302,7 @@ impl CandidateWindow {
         CLICKS.with(|clicks| {
             if let Some(clicks) = clicks.borrow_mut().as_mut() {
                 clicks.hits = hits;
-                clicks.origin = (x, y);
+                clicks.origin = origin;
             }
         });
         unsafe {
@@ -396,9 +399,8 @@ impl CandidateWindow {
         let theme = paint::Theme::new(
             dpi,
             dark,
-            candidate.max(8),
-            annotation.max(6),
-            style.weight,
+            (candidate.max(8), style.weight),
+            (annotation.max(6), style.annotation_weight),
             style.skin.as_ref(),
         );
         log(&format!(
@@ -442,27 +444,6 @@ fn system_prefers_dark() -> bool {
         .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .and_then(|key| key.get_u32("AppsUseLightTheme"))
         .is_ok_and(|value| value == 0)
-}
-
-/// 候选窗摆在哪：贴光标下方，放不下放上方，左右夹在工作区内。
-fn place(anchor: RECT, content: (i32, i32)) -> (i32, i32) {
-    let work = monitor::work_area_near(POINT {
-        x: anchor.left,
-        y: anchor.top,
-    });
-    let x = anchor
-        .left
-        .clamp(work.left, (work.right - content.0).max(work.left));
-    let below = anchor.bottom + CARET_GAP;
-    let above = anchor.top - CARET_GAP - content.1;
-    let y = if below + content.1 <= work.bottom {
-        below
-    } else if above >= work.top {
-        above
-    } else {
-        (work.bottom - content.1).max(work.top)
-    };
-    (x, y)
 }
 
 /// `WM_NCHITTEST` 给的屏幕坐标（有符号 16 位打包）。

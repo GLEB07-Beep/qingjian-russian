@@ -1,6 +1,6 @@
 use super::*;
 
-fn candidate(text: &str) -> Candidate {
+pub(super) fn candidate(text: &str) -> Candidate {
     Candidate {
         text: text.to_owned(),
         kind: qingjian_core::CandidateKind::Chinese,
@@ -9,6 +9,7 @@ fn candidate(text: &str) -> Candidate {
         translation: None,
         aux_code: None,
         comment: None,
+        misreading: Vec::new(),
     }
 }
 
@@ -130,6 +131,7 @@ fn unrecord_reverses_each_kind_of_record() {
         translation: None,
         aux_code: None,
         comment: None,
+        misreading: Vec::new(),
     };
     learner.record(&candidate);
     learner.record_choice("kaifa", "", "开放");
@@ -449,7 +451,7 @@ fn cold_english_words_stay_in_the_list_until_a_year_cold() {
     // 冷过一年：落盘时清出（没有新记录也清，直接走保存）
     learner.english.get_mut("stale").unwrap().1.last_used -= 600;
     learner
-        .save_english_to(&FrequencyLearner::english_path(&path))
+        .save_english_to(&FrequencyLearner::english_path(&path), &mut Output::Disk)
         .unwrap();
     assert_eq!(learner.english_count(), 1);
     let saved = std::fs::read_to_string(FrequencyLearner::english_path(&path)).unwrap();
@@ -564,6 +566,7 @@ fn auto_user_words_tier_decay_and_promote_on_reuse() {
         translation: None,
         aux_code: None,
         comment: None,
+        misreading: Vec::new(),
     };
     reloaded.counts.remove("钢网说了");
     for _ in 0..AUTO_WORD_PROMOTE_COUNT {
@@ -594,6 +597,7 @@ fn skip_decay_weakens_mislearned_user_word_within_two_skips_and_recovers_on_repi
         translation: None,
         aux_code: None,
         comment: None,
+        misreading: Vec::new(),
     };
     for _ in 0..4 {
         learner.record(&cand);

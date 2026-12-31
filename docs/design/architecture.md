@@ -47,6 +47,7 @@ qingjian/
 │   ├── qingjian-neural/        # 字级 Transformer 的本地推理（candle）：SentenceScorer 的实现，给整句前几条路径重打分
 │   ├── qingjian-format/        # .qj 数据容器：mmap 打开、零拷贝视图、写入器、可落盘的哈希索引（dictionary / lm 依赖它）
 │   ├── qingjian-code/          # 形码 / 辅码码表与编码规则
+│   ├── qingjian-schemes/       # 自定义双拼与形码方案解析、目录扫描与导入管理（桌面与移动共用）
 │   ├── qingjian-clipboard/     # 剪贴板历史存储（SQLite）、搜索与筛选
 │   ├── qingjian-clipboard-sync/# 剪贴板局域网发现、配对与增量同步协议
 │   ├── qingjian-render/        # 自绘渲染器：候选窗一帧 + 主题 → 位图，各平台贴图
@@ -62,7 +63,7 @@ qingjian/
 │   ├── macos/                  # IMK 输入法壳（app / host / imk / candidates / menubar / preferences（旧版设置））
 │   ├── windows/                # 同一个产品的四个 package：server（IPC 分派 + Engine + 命名管道 + 自绘候选窗）、
 │   │                           #   tsf（TSF 文本服务 DLL：COM 链路 + 连 Server 的管道客户端）、settings（旧版设置，WinUI 3）、installer
-│   ├── linux/                  # server（Engine + Unix socket）+ ibus（Rust D-Bus 前端）+ fcitx5（C++ 插件）+ scripts
+│   ├── linux/                  # server（Engine + Unix socket）+ ibus（Rust D-Bus 前端）+ fcitx5（C++ 插件）+ render-ffi（渲染 C ABI）+ scripts
 │   └── android/                # core（Rust：Engine 装配 + JNI，cdylib）+ app（Kotlin InputMethodService 壳）；Engine 在输入法进程内
 │
 ├── tools/
@@ -123,7 +124,8 @@ qingjian-core
 `Query { segmentations, candidates, timings }`，`annotate(&mut CandidateList)` 补译文，
 `commit(&Candidate)` 上屏并喂给 Learner（词频、词转移、自动造词）。`Learner::flush()` 由壳在退出 / 停用时调用，
 失败只记日志不返回错误；壳停用时还调 `break_chain()`，之后上屏的词按句首记；
-`Engine::flush_learning()` 把学习数据与输入日志一起落盘且不作废格子缓存，壳激活期间也定时调它。
+`Engine::flush_learning()` 把学习数据与输入日志一起落盘且不作废格子缓存；激活期间壳在自己的节拍里调 `flush_learning_when_due()`，隔多久由 Core 定；
+退出前调 `finish_learning()`，等后台写盘写完才返回。
 
 ### 崩溃不丢：原子写、损坏容忍、panic 隔离
 
@@ -132,6 +134,8 @@ qingjian-core
 - **原子写**（`qingjian_core::storage::write_atomic`）：学习 crate 的六张 TSV、词汇记录 `user-vocab.tsv`、`config.toml`、`.env` 都先写同目录的临时文件，
   flush + fsync 后改名覆盖；任何时刻磁盘上要么是旧文件要么是新文件。输入日志 `input-log.jsonl` 与输入统计 `usage-hourly.tsv`、`api-usage-hourly.tsv` 是追加写
   （统计每次上屏 / 每个请求当场追加，不等定时落盘），崩溃最多留半行，读的一方按行跳过坏行；统计文件攒多了才整理成一个时段一行，整理走原子写。
+- **后台写盘**（`storage::GuardedFiles`）：fsync 在慢磁盘上能卡几百毫秒，会挡住同一线程上的按键。学习器与生词本开了 `save_in_background()` 后，写文件交给另一个线程（学习器连排序与算指纹也在那边，原线程只复制改过的表），
+  同一时间只有一批。写之前核对文件还是交出去时的样子，被设置程序改过就不写，下次先合并再写；写成了才换同步基线，没写成的标回未保存。目前 Linux Server 开着。
 - **损坏容忍**：学习数据各文件按行解析，格式不对的行记一条警告跳过（下次落盘就清掉了），编码坏掉的字节按替换字符读进来；
   只有权限、坏盘这类真正的 io 错误才算读失败，这时壳退回只在内存里学习（不带路径，不会拿空表覆盖用户的文件），输入法照常启动。
 - **panic 隔离**：`define_class!` 生成的 IMK 回调是 ObjC 运行时直接调的，panic 穿出去进程就没了。壳在按键处理、
@@ -143,7 +147,7 @@ qingjian-core
   借用期间进来（2026-09-07 真发生过：`refresh → request_prediction → surrounding_text` 期间收到 deactivate，`borrow_mut` panic，
   善后再 panic，进程退出重启）。规矩是 IPC 一律放在 `with` 之外、分两次借；`with` 本身用 `try_borrow_mut`，借不到记 warn 返回 `None`，
   再有漏网的重入也只是跳过一次调用，进程不死。
-- **有界丢失**：学习数据除了停用时保存，激活期间借每秒看配置文件的定时器每 60 秒 flush 一次（没有新数据时是空操作），
+- **有界丢失**：学习数据除了停用时保存，激活期间每 60 秒 flush 一次（没有新数据时是空操作），
   被杀最多丢一分钟的学习。
 
 实际结构会随开发调整，调整后同步更新这里。
@@ -189,9 +193,12 @@ qingjian-core
 | 领域 | `qingjian-translate`、`qingjian-lm`、`qingjian-neural` | `qingjian-core`、`qingjian-format` |
 | 领域 | `qingjian-learning` | `qingjian-core`、`qingjian-dictionary`、`qingjian-format`、`qingjian-translate` |
 | 领域 | `qingjian-predict`、`qingjian-voice` | `qingjian-core` |
+| 领域 | `qingjian-schemes` | `qingjian-core`、`qingjian-dictionary`、`qingjian-format` |
 | 领域 | `qingjian-clipboard` | `qingjian-clipboard-sync`、`qingjian-code` |
 | 渲染 | `qingjian-render` | `bamboo-slip` |
-| 平台适配 | `qingjian-platform` | `qingjian-core`、`qingjian-dictionary`、`qingjian-format`、`qingjian-predict`、`bamboo-slip-i18n` |
+| 平台适配 | `qingjian-platform` | `qingjian-core`、`qingjian-dictionary`、`qingjian-format`、`qingjian-predict`、`qingjian-schemes`、`bamboo-slip-i18n` |
+| 渲染适配 | `qingjian-candidate-row` | `qingjian-core`、`qingjian-platform`、`qingjian-render` |
+| Linux 渲染适配 | `qingjian-render-ffi` | `qingjian-candidate-row`、`qingjian-core`、`qingjian-platform`、`qingjian-render` |
 | 平台适配 | `qingjian-update` | `qingjian-platform` |
 
 依赖规则：
@@ -199,6 +206,8 @@ qingjian-core
 - **领域层不依赖渲染层与平台适配层**：所有领域 crate 都只依赖基础叶子与其他领域 crate，不碰 `qingjian-render`、`bamboo-slip` 与 `qingjian-platform`。
 - **Core 只靠 trait 扩展**：`qingjian-core` 只依赖 `dictionary`、`code`、`bamboo-slip-i18n`，不依赖 `translate`、`learning`、`predict`、`lm`、`neural`、`voice`；这些能力都通过 trait 注入（`Translator` / `Learner` / `Predictor` / `LanguageModel` / `SentenceScorer` 等，缺省为空操作），单元测试与 CLI 不需要真实数据或网络也能跑。
 - **渲染层干净独立**：`qingjian-render` 只依赖 `bamboo-slip`，`bamboo-slip` 本身零内部依赖，方便独立演进和复用。
+- **候选 → 渲染行只写一份**：`qingjian-candidate-row` 把 Core 的候选转成渲染器的一行，Windows Server 与 Linux FFI 共用；不放进 `qingjian-platform`，因为 TSF DLL 也依赖它，不能带上渲染器。
+- **Linux FFI 只做跨语言适配**：`qingjian-render-ffi` 把 Server 帧与 Fcitx5 面板需要的数据转成 C ABI，直接依赖 Core、平台协议与渲染层；其他平台壳不依赖它。
 - **壳之间基本互不依赖**：`apps/*` 按平台装配上述各层；壳之间的路径依赖只有 `apps/windows/tsf` → `apps/windows/server` 一条（共享启动协调等原语，运行时通过命名管道通信）。
 - **`qingjian-platform` 的协议类型必须可序列化（serde）**：macOS 与 Android 上 Core 与壳同进程，Windows 和 Linux 上 Core 在独立 Server 进程，同一套协议类型两边共用；`storage` 只放 Core 自己的持久化原语，用户词频的数据模型归 `qingjian-learning`。
 
@@ -550,7 +559,7 @@ CC-CEDICT 表（`dict-convert cedict`）保留为备用来源，覆盖面广但�
   候选窗只在候选与译词的点击区域收鼠标（`WM_NCHITTEST` 回 `HTCLIENT`，其余 `HTTRANSPARENT` 穿透，`MA_NOACTIVATE` 不抢焦点，`ui/candidates/click.rs`）；
   点中的目标经工人通道交给 Router（`dispatch/key/click.rs`，与数字键 / 译词键同一套上屏），Server 写不了文档，上屏的字挂在焦点会话上，
   DLL 下一拍 `Poll` 随 `Update.commit` 取走、开编辑会话写进去（协议 v8 起；更老的 DLL 不收点击），赶在轮询前来的键把它接在结果前面。
-- **悬浮状态条（Server 进程自绘，可拖动 / 记位置）**：桌面上常驻的小浮窗，显示当前中 / 英（开着双拼时附方案名），与任务栏的中 / 英指示器（语言栏按钮）并存。跟候选窗**同一条 UI 线程**、复用同一套分层窗口合成器（`server/src/ui/layered/`：圆角背景 + 四周柔和阴影，从候选窗的 `surface.rs` 抽出来两边共用）与主题（字体 / 配色 / DPI / 深浅）；自己一个窗口类与窗口过程（`server/src/ui/status/`）：三格 `[中 / 英][，。/ ,.][⚙]`：按下鼠标先 `DragDetect`，挪出阈值就交给系统移动循环（`WM_NCLBUTTONDOWN` + `HTCAPTION`，结束时 `WM_EXITSIZEMOVE` 报新位置），没挪就是点击、按 x 落进哪格；`WM_MOUSEACTIVATE` 回 `MA_NOACTIVATE` 点它不抢应用焦点；窗口过程按 HWND 从 thread_local 表查到对象。点格 / 拖动结束经 `StatusEvent`（`dispatch/status/`）投回工人线程（工人循环收的是 `ipc::Work`：DLL 消息或状态条事件），Router 写回配置（`[status_bar] x/y`、`[general] full_width_punctuation`，热加载再读回）；齿轮由 UI 线程直接起设置程序。中英模式全局一份、存在 Server（见上文「中英模式」）：DLL 里用户切了用 `ModeChanged` 报来，状态条上点「中 / 英」直接改 Server 那份，各 DLL 激活、得到焦点时和轮询定时器（没组句、本线程前台时每几拍）用 `SyncMode` 取走跟上；有 DLL 来取模式就说明青简是当前输入法，状态条据此显示。会话号用线程 id（`com::session_id`）——TSF 的 client id 各进程都是同样那几个值，拿它当会话号会撞。前台线程没连着 Server 时（登录后 Server 起得比第一个应用晚、Server 重启过）轮询那一拍顺带补连，连上报一次当前模式（重启过的 Server 不知道）。状态条**常驻桌面**，只跟「当前输入法是不是青简」走：第一次 `ModeChanged` 显示，DLL 挂 `ITfInputProcessorProfileActivationSink`（`com/profile.rs`）在别的 TIP 或键盘布局被激活时用一条临时连接发 `ImeSwitched` 收起（`ITfActiveLanguageProfileNotifySink` 跨语言切到纯键盘布局不报，所以不用它）（此时自己已被停用、会话连接已关），应用退出（`CloseSession`）不收。双拼方案 Server 从自己的 `[general] shuangpin` 配置知道，不必带。开关与记住的位置在 `[status_bar]`（`enabled` / `x` / `y`），热加载即时生效；uiAccess 高 z-band 与候选窗同进程天然继承。画法沿用本项目已有的 GDI 分层窗那套，保持视觉语言一致，并记住位置。
+- **悬浮状态条（Server 进程自绘，可拖动 / 记位置）**：桌面上常驻的小浮窗，显示当前中 / 英，与任务栏的中 / 英指示器（语言栏按钮）并存。跟候选窗**同一条 UI 线程**、复用同一套分层窗口合成器（`server/src/ui/layered/`：圆角背景 + 四周柔和阴影，从候选窗的 `surface.rs` 抽出来两边共用）与主题（字体 / 配色 / DPI / 深浅）；自己一个窗口类与窗口过程（`server/src/ui/status/`）：三格 `[中 / 英][，。/ ,.][⚙]`：按下鼠标先 `DragDetect`，挪出阈值就交给系统移动循环（`WM_NCLBUTTONDOWN` + `HTCAPTION`，结束时 `WM_EXITSIZEMOVE` 报新位置），没挪就是点击、按 x 落进哪格；`WM_MOUSEACTIVATE` 回 `MA_NOACTIVATE` 点它不抢应用焦点；窗口过程按 HWND 从 thread_local 表查到对象。点格 / 拖动结束经 `StatusEvent`（`dispatch/status/`）投回工人线程（工人循环收的是 `ipc::Work`：DLL 消息或状态条事件），Router 写回配置（`[status_bar] x/y`、`[general] full_width_punctuation`，热加载再读回）；齿轮由 UI 线程直接起设置程序。中英模式全局一份、存在 Server（见上文「中英模式」）：DLL 里用户切了用 `ModeChanged` 报来，状态条上点「中 / 英」直接改 Server 那份，各 DLL 激活、得到焦点时和轮询定时器（没组句、本线程前台时每几拍）用 `SyncMode` 取走跟上；有 DLL 来取模式就说明青简是当前输入法，状态条据此显示。会话号用线程 id（`com::session_id`）——TSF 的 client id 各进程都是同样那几个值，拿它当会话号会撞。前台线程没连着 Server 时（登录后 Server 起得比第一个应用晚、Server 重启过）轮询那一拍顺带补连，连上报一次当前模式（重启过的 Server 不知道）。状态条**常驻桌面**，只跟「当前输入法是不是青简」走：第一次 `ModeChanged` 显示，DLL 挂 `ITfInputProcessorProfileActivationSink`（`com/profile.rs`）在别的 TIP 或键盘布局被激活时用一条临时连接发 `ImeSwitched` 收起（`ITfActiveLanguageProfileNotifySink` 跨语言切到纯键盘布局不报，所以不用它）（此时自己已被停用、会话连接已关），应用退出（`CloseSession`）不收。双拼方案 Server 从自己的 `[general] shuangpin` 配置知道，不必带。开关与记住的位置在 `[status_bar]`（`enabled` / `x` / `y`），热加载即时生效；uiAccess 高 z-band 与候选窗同进程天然继承。画法沿用本项目已有的 GDI 分层窗那套，保持视觉语言一致，并记住位置。
 - **帧编解码**：长度前缀 JSON 帧的 `read_message` / `write_message` 与缺省管道名放在 `qingjian-platform::protocol`，Server 与 DLL 共用（DLL 不必依赖整个 Server 库）。
 - **TSF DLL**：`apps/windows/tsf`（package `qingjian-windows-tsf`，`cdylib`，产物 `qingjian_tsf.dll`，依赖官方 `windows` crate 的 COM `implement` 宏）。「引擎层」不是 Engine 而是连 Server 的**管道客户端** `EngineClient`（平台无关、可端到端测）；
   连不上 Server 时 DLL 自己把它拉起来（`com/service/launch.rs`）：Server 只在登录时由「启动」文件夹的快捷方式拉起，中途挂了以前只能等下次登录、期间静默吞键。

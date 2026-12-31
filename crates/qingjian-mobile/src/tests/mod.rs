@@ -2,9 +2,12 @@
 //! 退格长按连删、地球键、脏矩形局部渲染、零拷贝 strided 写回与 C FFI 全生命周期。
 
 mod backspace;
+mod candidate_batches;
 mod clipboard;
+mod custom_schemes;
 mod delete_drag;
 mod ffi;
+mod follow_up;
 mod interaction;
 mod layout;
 mod options;
@@ -12,7 +15,9 @@ mod overlays;
 mod panel;
 mod render;
 mod session;
+mod spatial_typo;
 mod strip;
+mod stroke;
 mod symbol_prefs;
 mod top_bar;
 mod typing;
@@ -33,7 +38,11 @@ const SAMPLE_DICT: &str = "\
 
 fn sample_keyboard(metrics: SurfaceMetrics) -> MobileKeyboard {
     let dict = Dictionary::parse(SAMPLE_DICT).expect("valid sample dictionary");
-    let engine = Engine::new(dict);
+    let mut engine = Engine::new(dict);
+    engine.set_char_tables(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/sample/chars"
+    ));
     MobileKeyboard::from_engine(engine, metrics, false).expect("mobile keyboard init")
 }
 

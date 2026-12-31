@@ -8,11 +8,13 @@ use objc2_app_kit::{
     NSWindowLevel, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use qingjian_platform::placement::{CaretGaps, beside_caret_with_preference};
 use qingjian_platform::{Appearance, CandidateRenderer, LayoutMode};
 
 use super::backdrop::Backdrop;
 use super::frame::Frame;
 use super::key_hint::KeyHintPanel;
+use super::screen_rect::{from_ns, to_ns};
 use super::theme::Theme;
 use super::view::{CandidateView, ClickHandler, PanelMouseHandler};
 
@@ -66,6 +68,9 @@ pub struct CandidateWindow {
     /// 这一段（候选窗从显示到收起）用过的光标行：应用中途给不出光标时沿用它，不追着鼠标走（#167）。
     last_anchor: Option<NSRect>,
 
+    /// 本次组句的窗口是否在光标上方，与竖排倒序开关无关。
+    prefer_above: bool,
+
     /// 竖排窗口在光标上方时倒着排（配置 `[general] vertical_reverse_above`）。
     reverse_above: bool,
 
@@ -89,17 +94,22 @@ impl CandidateWindow {
             level: POPUP_MENU_LEVEL,
             key_hint: KeyHintPanel::new(mtm),
             last_anchor: None,
+            prefer_above: false,
             reverse_above: false,
             reversed: false,
             mtm,
         }
     }
 
-    /// 显示一帧。`anchor` 是光标行的屏幕矩形，窗口贴在它下方，放不下就放上方。
-    pub fn show(&mut self, mut frame: Frame, anchor: NSRect) {
+    /// 显示一帧。`anchor` 是光标行的屏幕矩形，组句中优先沿用上一帧所在的一侧。
+    pub fn show(&mut self, mut frame: Frame, anchor: NSRect, composing: bool) {
+        if !composing {
+            self.reset_placement_preference();
+        }
         self.view.close_menu();
         if frame.is_empty() {
-            self.hide();
+            // 拼音只在行内显示时，无候选的空帧不代表组句结束。
+            self.hide_panel();
             return;
         }
         let anchor = self.steady_anchor(anchor);
@@ -114,6 +124,7 @@ impl CandidateWindow {
         frame.reversed = guess;
         let mut bounds = self.view.set_frame(&frame);
         let (content, above) = self.place(bounds.content.size, anchor);
+        self.prefer_above = composing && above;
         let reversed = should_reverse_above(
             self.reverse_above,
             self.view.layout(),
@@ -149,13 +160,17 @@ impl CandidateWindow {
             None => self.key_hint.hide(),
         }
         if !self.panel.isVisible() {
-            tracing::warn!(?anchor, ?origin, "候选窗口 orderFront 之后仍不可见");
+            tracing::warn!(
+                ?anchor,
+                ?origin,
+                "candidate window still hidden after orderFront"
+            );
         } else {
             tracing::debug!(
                 ?anchor,
                 ?origin,
                 on_active_space = self.panel.isOnActiveSpace(),
-                "候选窗口已显示"
+                "candidate window shown"
             );
         }
     }
@@ -168,7 +183,17 @@ impl CandidateWindow {
         self.panel.setIgnoresMouseEvents(false);
     }
 
+    /// 结束这一段的位置偏好，不打断窗口显示。
+    pub fn reset_placement_preference(&mut self) {
+        self.prefer_above = false;
+    }
+
     pub fn hide(&mut self) {
+        self.reset_placement_preference();
+        self.hide_panel();
+    }
+
+    fn hide_panel(&mut self) {
         self.last_anchor = None;
         self.reversed = false;
         self.view.close_menu();
@@ -313,11 +338,24 @@ impl CandidateWindow {
         self.view.theme().max_rows
     }
 
-    /// 内容区左下角坐标与是否落在了光标上方：贴在光标行下方；下方放不下放上方；不出光标所在的那块屏幕。
+    pub fn highlight_colors(&self) -> (qingjian_render::Color, qingjian_render::Color) {
+        self.view.highlight_colors()
+    }
+
+    /// 模式提示不沿用上次组句的光标，也不以鼠标冒充插入点。
+    pub fn hint_origin(&self, size: NSSize, anchor: NSRect) -> Option<NSPoint> {
+        if !anchor.size.height.is_finite() || anchor.size.height <= 0.0 {
+            return None;
+        }
+        let screen = screen_containing(self.mtm, anchor.origin)?;
+        Some(place_on_screen(size, anchor, screen, false).0)
+    }
+
+    /// 内容区左下角坐标与是否落在了光标上方：不出光标所在的那块屏幕。
     /// 光标矩形是零或落在所有屏幕之外（应用不支持、或给的是胡话）时以鼠标位置为准，至少落在用户看着的屏幕上。
     fn place(&self, size: NSSize, anchor: NSRect) -> (NSPoint, bool) {
         let (anchor, screen) = self.caret(anchor);
-        place_in_screen(size, anchor, screen)
+        place_on_screen(size, anchor, screen, self.prefer_above)
     }
 
     /// 应用给得出光标就用它并记下；给不出时沿用这一段记下的，一段里第一次就给不出才用鼠标位置，同样记下。
@@ -353,6 +391,27 @@ impl CandidateWindow {
             }
         }
     }
+}
+
+/// 贴着光标行摆在下方，放不下放上方；`prefer_above` 时上方放得下就优先上方。
+fn place_on_screen(
+    size: NSSize,
+    anchor: NSRect,
+    screen: NSRect,
+    prefer_above: bool,
+) -> (NSPoint, bool) {
+    let gaps = CaretGaps {
+        below: CARET_GAP,
+        above: CARET_GAP,
+    };
+    let placed = beside_caret_with_preference(
+        from_ns(anchor),
+        (size.width, size.height),
+        gaps,
+        from_ns(screen),
+        prefer_above,
+    );
+    (to_ns(placed.rect).origin, placed.above)
 }
 
 /// 建一块面板并把内容视图装进去：无边框、不抢焦点、透明背景带系统阴影（用青简渲染器时再关）、
@@ -412,29 +471,6 @@ fn main_screen_or_anywhere(mtm: MainThreadMarker) -> NSRect {
         })
 }
 
-/// 在给定屏幕可见区域内放置内容区，返回左下角坐标及窗口是否位于光标上方。
-fn place_in_screen(size: NSSize, anchor: NSRect, screen: NSRect) -> (NSPoint, bool) {
-    let min_x = screen.origin.x;
-    let max_x = (screen.origin.x + screen.size.width - size.width).max(min_x);
-    let x = anchor.origin.x.clamp(min_x, max_x);
-    let below = anchor.origin.y - CARET_GAP - size.height;
-    let above = anchor.origin.y + anchor.size.height + CARET_GAP;
-    let top = screen.origin.y + screen.size.height;
-    let y = if below >= screen.origin.y {
-        below
-    } else if above + size.height <= top {
-        above
-    } else {
-        // 上下都放不下（屏幕很矮或窗口很高）：贴屏幕底边，宁可盖住光标也别出屏
-        screen.origin.y
-    };
-    // 无论怎么算，最后都要落在这块屏幕里：出屏等于不显示
-    let max_y = (top - size.height).max(screen.origin.y);
-    let y = y.clamp(screen.origin.y, max_y);
-    let placed_above = y >= anchor.origin.y + anchor.size.height;
-    (NSPoint::new(x, y), placed_above)
-}
-
 /// 只有在开关启用、竖排、不是符号面板、且窗口放到了光标上方时，候选才倒着排（#293）。
 fn should_reverse_above(
     enabled: bool,
@@ -448,13 +484,22 @@ fn should_reverse_above(
 #[cfg(test)]
 mod tests {
     use objc2_app_kit::NSWindowLevel;
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
     use qingjian_platform::LayoutMode;
 
-    use super::{
-        CARET_GAP, MAX_CANDIDATE_LEVEL, POPUP_MENU_LEVEL, level_for_client, place_in_screen,
-        should_reverse_above,
-    };
+    use super::{MAX_CANDIDATE_LEVEL, POPUP_MENU_LEVEL, level_for_client, should_reverse_above};
+
+    #[test]
+    fn caret_hint_fits_the_caret_screen() {
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        let size = NSSize::new(32.0, 32.0);
+        let screen = NSRect::new(NSPoint::new(-1000.0, 40.0), NSSize::new(1000.0, 740.0));
+        let place = |x, y| {
+            let caret = NSRect::new(NSPoint::new(x, y), NSSize::new(0.0, 20.0));
+            super::place_on_screen(size, caret, screen, false)
+        };
+        assert_eq!(place(-800.0, 300.0), (NSPoint::new(-800.0, 264.0), false));
+        assert_eq!(place(-5.0, 42.0), (NSPoint::new(-32.0, 66.0), true));
+    }
 
     #[test]
     fn level_for_client_keeps_default_for_normal_and_missing_clients() {
@@ -485,32 +530,6 @@ mod tests {
             level_for_client(Some(NSWindowLevel::MAX)),
             MAX_CANDIDATE_LEVEL
         );
-    }
-
-    #[test]
-    fn places_below_when_space_allows_and_above_near_bottom() {
-        let screen = NSRect::new(NSPoint::new(0.0, 40.0), NSSize::new(1440.0, 860.0));
-        let size = NSSize::new(220.0, 200.0);
-
-        let high_anchor = NSRect::new(NSPoint::new(300.0, 500.0), NSSize::new(2.0, 20.0));
-        let (below_pos, below_above) = place_in_screen(size, high_anchor, screen);
-        assert!(!below_above);
-        assert_eq!(below_pos.y, 500.0 - CARET_GAP - 200.0);
-
-        let low_anchor = NSRect::new(NSPoint::new(300.0, 100.0), NSSize::new(2.0, 20.0));
-        let (above_pos, is_above) = place_in_screen(size, low_anchor, screen);
-        assert!(is_above);
-        assert_eq!(above_pos.y, 100.0 + 20.0 + CARET_GAP);
-    }
-
-    #[test]
-    fn tight_screen_fallback_is_not_treated_as_above_cursor() {
-        let screen = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 260.0));
-        let size = NSSize::new(220.0, 200.0);
-        let anchor = NSRect::new(NSPoint::new(100.0, 120.0), NSSize::new(2.0, 20.0));
-        let (pos, is_above) = place_in_screen(size, anchor, screen);
-        assert_eq!(pos.y, 0.0);
-        assert!(!is_above);
     }
 
     #[test]

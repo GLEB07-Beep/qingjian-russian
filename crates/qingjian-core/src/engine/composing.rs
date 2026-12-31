@@ -9,6 +9,7 @@ use super::{Engine, RECENT_COMMITS};
 use crate::composition::Composition;
 use crate::engine::keys::{is_raw, looks_like_english_word, unit_len_after, unit_len_before};
 use crate::shortcut;
+use crate::touch_hint::TouchHint;
 use std::time::Instant;
 
 /// 直通字符攒到这么多就先写一条，免得长时间纯英文输入时一条攒得没边。
@@ -21,6 +22,7 @@ impl Engine {
         self.aux_code = None;
         let converted = self.full_width_punctuation_of(c);
         if let Some(text) = converted {
+            self.digit_context.clear();
             self.note_text(text);
             self.remember_commit(LastCommit::plain(text));
             // 全角标点也是文本流的一部分，与直通字符攒在一起
@@ -46,6 +48,7 @@ impl Engine {
     /// 壳把字符原样透传给应用后告知，用于「数字后的点保持半角」，也记入输入历史与输入日志（攒成一条 `passthrough`）。
     pub fn note_passthrough(&mut self, c: char) {
         self.punctuation.note_passthrough(c);
+        self.digit_context.note_passthrough(c);
         let text = c.encode_utf8(&mut [0; 4]).to_owned();
         self.note_text(&text);
         self.chain.reset();
@@ -71,6 +74,7 @@ impl Engine {
         self.chain.reset();
         self.punctuation.note_caret_moved();
         self.punctuation.pairs().clear();
+        self.digit_context.clear();
         self.recent_commits.clear();
         self.flush_passthrough();
         self.finish_examples();
@@ -86,17 +90,20 @@ impl Engine {
     /// 只管标点，上屏链与成对符号不受影响。
     pub fn note_caret_moved(&mut self) {
         self.punctuation.note_caret_moved();
+        self.digit_context.clear();
     }
 
     /// 壳告知正在输入的应用（macOS bundle identifier / Windows exe 名），写进输入日志；不知道就给 `None`。
     pub fn set_application(&mut self, app: Option<String>) {
         self.history.set_application(app.as_deref());
+        self.digit_context.clear();
         self.application = app;
     }
 
     /// 焦点进了一个输入框（壳在 IMK `activateServer`、Fcitx focus in 时调）：之前在这个应用里打的字不再当前文。
     pub fn enter_input_box(&mut self) {
         self.history.forget_current();
+        self.digit_context.clear();
     }
 
     pub fn application(&self) -> Option<&str> {
@@ -127,7 +134,9 @@ impl Engine {
     /// 日志里必须能分辨这几种：形码那些行的「拼音」列其实是编码，回放要照着它装配引擎，
     /// 混输的行两边都要装配。形码键单独出现是「只用形码」，不是「全拼 + 形码」。
     pub(super) fn scheme_key(&self) -> String {
-        let phonetic = if self.zhuyin {
+        let phonetic = if self.stroke {
+            "stroke".to_owned()
+        } else if self.zhuyin {
             "zhuyin".to_owned()
         } else {
             self.shuangpin
@@ -163,6 +172,7 @@ impl Engine {
     pub fn note_backspace(&mut self) {
         self.chain.clear_code_words();
         self.punctuation.note_backspace();
+        self.digit_context.note_backspace();
         self.history.pop_char();
         let Some(commit) = self
             .recent_commits
@@ -203,6 +213,11 @@ impl Engine {
     }
 
     pub fn push(&mut self, c: char) {
+        self.push_with_hint(c, None);
+    }
+
+    /// 同 [`Self::push`]，并带上触屏落点提示。
+    pub fn push_with_hint(&mut self, c: char, hint: Option<TouchHint>) {
         // 打了新键：退回成数字的音节不再偏向用户之前选的写法
         self.nine_key_unpinned = None;
         if self.composition.is_empty() {
@@ -233,7 +248,7 @@ impl Engine {
         {
             self.composition.push_shifted(c);
         } else {
-            self.composition.push(c);
+            self.composition.push_with_hint(c, hint);
         }
     }
 
@@ -341,19 +356,23 @@ impl Engine {
         let removed = self.composition.delete_forward();
         if removed {
             self.chain.note_edit();
+            self.reopen_held_when_emptied();
         }
         removed
     }
 
     /// 删掉光标前的一个音节（壳里 ⌥⌫）：全拼按最优切分的最后一个音节连同它后面的 `'`，切不动的尾巴整个删；
     /// 双拼两键一音节，落单的一键单删；英文直输段 / 表达式 / 问字里删最后一段字母或数字，标点一次删一个。
-    /// 光标在开头时返回 `false`。
+    /// 删空时撤回最后一次选词接着组句。光标在开头时返回 `false`。
     pub fn delete_syllable_backward(&mut self) -> bool {
         self.note_edit();
         let cursor = self.composition.cursor();
         let before = &self.composition.text()[..cursor];
-        let plain =
-            self.raw_mode() || self.expression_mode() || self.question_mode() || self.zhuyin;
+        let plain = self.raw_mode()
+            || self.expression_mode()
+            || self.question_mode()
+            || self.zhuyin
+            || self.stroke;
         let len = unit_len_before(
             before,
             self.shuangpin.is_some(),
@@ -363,6 +382,7 @@ impl Engine {
         let removed = self.composition.delete_before_cursor(len);
         if removed {
             self.chain.note_edit();
+            self.reopen_held_when_emptied();
         }
         removed
     }
@@ -371,8 +391,11 @@ impl Engine {
     pub fn move_cursor_syllable_left(&mut self) -> bool {
         let cursor = self.composition.cursor();
         let before = &self.composition.text()[..cursor];
-        let plain =
-            self.raw_mode() || self.expression_mode() || self.question_mode() || self.zhuyin;
+        let plain = self.raw_mode()
+            || self.expression_mode()
+            || self.question_mode()
+            || self.zhuyin
+            || self.stroke;
         let len = unit_len_before(
             before,
             self.shuangpin.is_some(),
@@ -386,8 +409,11 @@ impl Engine {
     pub fn move_cursor_syllable_right(&mut self) -> bool {
         let cursor = self.composition.cursor();
         let after = &self.composition.text()[cursor..];
-        let plain =
-            self.raw_mode() || self.expression_mode() || self.question_mode() || self.zhuyin;
+        let plain = self.raw_mode()
+            || self.expression_mode()
+            || self.question_mode()
+            || self.zhuyin
+            || self.stroke;
         let len = unit_len_after(
             after,
             self.shuangpin.is_some(),
@@ -491,6 +517,7 @@ impl Engine {
             || self.expression_mode()
             || self.question_mode()
             || self.zhuyin
+            || self.stroke
             || !self.phonetic
             || self.nine_key)
     }
@@ -570,11 +597,17 @@ impl Engine {
         positions
     }
 
-    /// 删掉光标前的全部拼音（壳里 ⌘⌫），光标后的留着。光标在开头时返回 `false`。
+    /// 删掉光标前的全部拼音与已选的词（壳里 ⌘⌫），光标后的留着。光标前什么都没有时返回 `false`。
     pub fn delete_to_start(&mut self) -> bool {
         self.note_edit();
+        let had_held = !self.held.is_empty();
+        self.retract_held_learning();
         let cursor = self.composition.cursor();
-        self.composition.delete_before_cursor(cursor)
+        let removed = self.composition.delete_before_cursor(cursor) || had_held;
+        if removed {
+            self.chain.note_edit();
+        }
+        removed
     }
 
     pub fn move_cursor_left(&mut self) -> bool {
@@ -597,6 +630,7 @@ impl Engine {
     /// 英文模式下模式键是普通字母。
     pub fn expression_mode(&self) -> bool {
         !self.english_mode
+            && !self.stroke
             && !self.has_custom_phrase()
             && self
                 .modes()
@@ -643,6 +677,7 @@ impl Engine {
     /// 英文模式下模式键是普通字母（`un` 是 under 的开头）；英文模式里用 `?` 问字时，壳先 [`Self::set_english_mode`]`(false)` 再推入。
     pub fn question_mode(&self) -> bool {
         !self.english_mode
+            && !self.stroke
             && !self.has_custom_phrase()
             && self
                 .modes()
@@ -652,16 +687,21 @@ impl Engine {
     /// 问字模式下正在敲的还可能是 Unicode 码点（前缀后为空，或到目前为止全是十六进制 / 开头 `+`）：
     /// 此时壳应把数字交给 [`Self::push`] 而不是当选词键。全是字母又拆得出字（`udada`）时数字留给选字。
     pub fn unicode_entry(&self) -> bool {
+        if self.stroke {
+            return false;
+        }
         let text = self.composition.text();
         if !self.modes().is_question(text, self.zhuyin) {
             return false;
         }
         let body = self.modes().question_body(text, self.zhuyin);
         let chaizi_hit = body.bytes().all(|b| b.is_ascii_alphabetic() || b == b'\'')
-            && (crate::chaizi::has_match(body)
-                || self
-                    .shuangpin_chaizi_decoded(body)
-                    .is_some_and(|(decoded, _)| crate::chaizi::has_match(&decoded)));
+            && self.char_tables.get().is_some_and(|table| {
+                table.has_reading_match(body)
+                    || self
+                        .shuangpin_chaizi_decoded(body)
+                        .is_some_and(|(decoded, _)| table.has_reading_match(&decoded))
+            });
         shortcut::could_be_unicode(body) && !chaizi_hit
     }
 
@@ -734,6 +774,7 @@ impl Engine {
         self.traditional.forget();
         self.remember_commit(LastCommit::plain(&raw));
         self.punctuation.note_committed(&raw);
+        self.digit_context.note_committed(&raw);
         self.note_text(&raw);
         self.chain.reset();
         if lead {

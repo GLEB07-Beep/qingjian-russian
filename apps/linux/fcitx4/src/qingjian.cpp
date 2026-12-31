@@ -290,6 +290,7 @@ void Engine::render(Session *session, const nlohmann::json &frame) {
     FcitxCandidateWordSetLayoutHint(list, frame.value("layout", "horizontal") == "vertical" ? CLH_Vertical : CLH_Horizontal);
     FcitxCandidateWordSetOverridePaging(list, frame.at("page").get<int>() > 0,
         frame.at("page").get<int>() + 1 < frame.at("page_count").get<int>(), onPage, this, nullptr);
+    const bool showCode = frame.value("aux_code_show", false);
     nlohmann::json senses = nlohmann::json::array();
     for (size_t index = 0; index < items.size(); ++index) {
         const auto &item = items[index];
@@ -302,6 +303,16 @@ void Engine::render(Session *session, const nlohmann::json &frame) {
             if (!annotation.empty()) senses.push_back({index, 0});
             if (sense.value("fresh", false)) annotation += " · 生";
         }
+        if (showCode) {
+            if (auto code = item.find("aux_code"); code != item.end() && code->is_string()) {
+                const auto &text_code = code->get_ref<const std::string &>();
+                if (!text_code.empty()) {
+                    annotation = annotation.empty()
+                        ? "[" + text_code + "]"
+                        : "[" + text_code + "] · " + annotation;
+                }
+            }
+        }
         if (auto comment = item.find("comment"); comment != item.end() && comment->is_string()) {
             const auto &text_comment = comment->get_ref<const std::string &>();
             if (!text_comment.empty()) {
@@ -310,7 +321,8 @@ void Engine::render(Session *session, const nlohmann::json &frame) {
             }
         }
         if (item.at("kind") == "Cloud") annotation = "☁ " + annotation;
-        word.strWord = ::strdup(item.at("text").get_ref<const std::string &>().c_str());
+        const auto text = item.value("display", item.at("text").get<std::string>());
+        word.strWord = ::strdup(text.c_str());
         word.strExtra = ::strdup(annotation.c_str());
         word.callback = onChoose;
         word.owner = this;

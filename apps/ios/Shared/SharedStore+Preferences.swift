@@ -245,6 +245,11 @@ extension SharedStore {
         set { defaults.set(newValue, forKey: shuangpinHintsKey) }
     }
 
+    static var codeScheme: String {
+        get { defaults.string(forKey: codeSchemeKey) ?? "wubi86" }
+        set { defaults.set(newValue, forKey: codeSchemeKey) }
+    }
+
     static var wubiMixed: Bool {
         get { bool(forKey: wubiMixedKey, defaultValue: true) }
         set { defaults.set(newValue, forKey: wubiMixedKey) }
@@ -255,7 +260,7 @@ extension SharedStore {
         set { defaults.set(newValue, forKey: wubiClearOnEmptyKey) }
     }
 
-    /// 持久化的主键盘布局（`QWERTY` / `NINE_KEY` / `FOURTEEN_KEY` / `SHUANGPIN` / `WUBI` / `ZHUYIN`）。
+    /// 持久化的主键盘布局（`QWERTY` / `NINE_KEY` / `FOURTEEN_KEY` / `SHUANGPIN` / `WUBI` / `ZHUYIN` / `STROKE`）。
     static var keyboardLayout: String {
         get { defaults.string(forKey: keyboardLayoutKey) ?? "QWERTY" }
         set { defaults.set(newValue, forKey: keyboardLayoutKey) }
@@ -341,6 +346,11 @@ extension SharedStore {
         set { defaults.set(newValue, forKey: learningKey) }
     }
 
+    static var vocabulary: Bool {
+        get { bool(forKey: vocabularyKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: vocabularyKey) }
+    }
+
     static var autoPhrase: Bool {
         get { bool(forKey: autoPhraseKey, defaultValue: true) }
         set { defaults.set(newValue, forKey: autoPhraseKey) }
@@ -359,6 +369,11 @@ extension SharedStore {
     static var spellingCorrection: Bool {
         get { bool(forKey: spellingCorrectionKey, defaultValue: true) }
         set { defaults.set(newValue, forKey: spellingCorrectionKey) }
+    }
+
+    static var misreadingCorrection: Bool {
+        get { bool(forKey: misreadingCorrectionKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: misreadingCorrectionKey) }
     }
 
     static var zeroInitialAbbreviation: Bool {

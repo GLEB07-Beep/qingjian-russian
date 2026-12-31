@@ -1,10 +1,13 @@
 //! 下拉框与「…」按钮弹出的菜单。
 
+use qingjian_platform::FontSlot;
+
 use crate::library::Kind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Popup {
-    Font,
+    /// 一处字体。
+    Font(FontSlot),
     Scheme,
     /// 形码方案：关、内置五笔、用户目录里的方案。
     Code,
@@ -52,4 +55,10 @@ pub enum Popup {
     GlossRow(u64, usize),
     /// 照 Windows 设置画时几选一的设置行用下拉框（不用分段），按它的本地名区分；菜单建行时当场建。
     Choice(&'static str),
+    /// 主题卡片的右键菜单：用户主题里的第几个，指针在窗口里的位置（像素）。
+    ThemeCard {
+        index: usize,
+        x: i32,
+        y: i32,
+    },
 }

@@ -28,10 +28,11 @@ use crate::theme::file::MaterialAppearance;
 
 use build::Builder;
 
+pub(crate) use build::is_condition;
 pub use hit::{HitRegion, HitTarget, PanelHit, PreeditHit};
 pub use menu::MenuStyle;
 pub use rendered::Rendered;
-pub use status::{RenderedStatus, StatusCell};
+pub use status::{RenderedStatus, StatusCell, StatusMode};
 
 /// 光学字号（点）：20 pt 以下 CoreText 给系统字体用的就是这一档。
 const OPTICAL_SIZE: f32 = 17.0;
@@ -93,6 +94,11 @@ impl Renderer {
     /// 各个 `render_*` 按帧数据里的 `locale`（[`crate::Mode::locale`]、[`crate::PanelFrame::locale`]、[`crate::Keyboard::locale`]）自动设；换了才重建字体系统。
     pub fn set_locale(&mut self, locale: &str) {
         self.text().set_locale(locale);
+    }
+
+    /// 清掉与当前界面文字有关的字形缓存，保留已加载字体与上一帧布局。
+    pub fn clear_text_cache(&mut self) {
+        self.text().clear_caches();
     }
 
     /// 帧里写了 locale 才换；空的保持现状。
@@ -190,10 +196,16 @@ impl Renderer {
             }
             None => None,
         };
-        // 排布变了位置不可比，不与上一帧配对过渡
+        // 竖排变高、变矮或翻转时，旧行坐标可能落在新窗口外，尤其是倒排的底行高亮。
+        // 高 32 位记内容高度，低位区分排布和倒排；宽度随候选文字变化不打断换行过渡。
+        let mut compat = layout as u64;
+        if layout == Layout::Vertical {
+            compat |= u64::from(content.1.to_bits()) << 32;
+            compat |= u64::from(frame.reversed) << 8;
+        }
         let painted = self
             .stage
-            .present(scene, root, content, layout as u64, scale, now)?;
+            .present(scene, root, content, compat, scale, now)?;
         Ok(Rendered::new(painted, self.hits.clone())
             .with_material(self.material)
             .with_preedit(self.preedit.clone()))

@@ -32,6 +32,7 @@ pub enum Feature {
     StatusBar,
     /// macOS 菜单栏的「中 / 英」状态项。
     MenubarIndicator,
+    ModeHintAtCaret,
     /// 横排时 ↑ / ↓ 展开成多行。
     HorizontalGrid,
     /// 横排时翻页键也展开成多行。
@@ -83,12 +84,20 @@ pub enum Feature {
     NextWord,
     /// 组句时按 `Ctrl + 字母`（macOS 为 `⌃ + 字母`）跳到对应首字母的音节前。
     SyllableJump,
-    /// 候选字字重。
+
+    /// 删除光标前一个音节、清空整段组句的快捷键。
+    CompositionEditing,
+
+    /// 候选字与译文的字重。
     CandidateFontWeight,
+    /// 英文、译文单独选字体。
+    SeparateFonts,
     /// 成对符号（中文与英文两个开关）。
     PairPunctuation,
     /// 竖排窗口在光标上方时倒着排。
     VerticalReverseAbove,
+    /// 候选窗口的过渡动画与主题动画。
+    Animations,
     /// 组句时朗读当前高亮候选的快捷键（Windows 用系统语音）。
     Pronounce,
     /// 组句时取高亮候选第一个 / 最后一个字的快捷键。
@@ -97,7 +106,7 @@ pub enum Feature {
 
 impl Feature {
     #[cfg(test)]
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 48] = [
         Self::AuxCode,
         Self::Schemes,
         Self::AutoPhrase,
@@ -110,6 +119,7 @@ impl Feature {
         Self::AutoSpace,
         Self::StatusBar,
         Self::MenubarIndicator,
+        Self::ModeHintAtCaret,
         Self::HorizontalGrid,
         Self::GridPageKeys,
         Self::GridPageKeysByRow,
@@ -137,9 +147,12 @@ impl Feature {
         Self::SingleChars,
         Self::NextWord,
         Self::SyllableJump,
+        Self::CompositionEditing,
         Self::CandidateFontWeight,
+        Self::SeparateFonts,
         Self::PairPunctuation,
         Self::VerticalReverseAbove,
+        Self::Animations,
         Self::Pronounce,
         Self::PickChar,
     ];
@@ -179,6 +192,7 @@ impl Feature {
             Self::StatusBar => [No, Yes, No],
             // 只有 macOS 自己放了一个菜单栏状态项
             Self::MenubarIndicator => [Yes, No, No],
+            Self::ModeHintAtCaret => [Yes, No, No],
             Self::HorizontalGrid => [Yes, Yes, Todo],
             Self::GridPageKeys => [Yes, Yes, Todo],
             Self::GridPageKeysByRow => [Yes, Yes, Todo],
@@ -200,8 +214,8 @@ impl Feature {
             Self::KeyHint => [Yes, Yes, Todo],
             // Server 还没给 Fcitx 面板的拼音行换成带调读音
             Self::ShowTones => [Yes, Yes, Todo],
-            // Linux 用 Fcitx 自己的候选面板
-            Self::CandidateDiffHighlight => [Yes, Yes, No],
+            // Linux Server 的帧还不带差异字位置
+            Self::CandidateDiffHighlight => [Yes, Yes, Todo],
             Self::ExperimentalModels => [Yes, Yes, Yes],
             Self::ZhiyiAutoTier => [Yes, Todo, Todo],
             Self::Clipboard => [Yes, Yes, Todo],
@@ -214,10 +228,12 @@ impl Feature {
             Self::SingleChars => [Todo, Yes, Todo],
             Self::NextWord => [Yes, Yes, Todo],
             Self::SyllableJump => [Yes, Yes, Todo],
+            Self::CompositionEditing => [Yes, Todo, Todo],
             Self::PickChar => [Todo, Yes, Yes],
-            // Linux 用 Fcitx 自己的候选面板
-            Self::CandidateFontWeight => [Yes, Yes, No],
-            Self::VerticalReverseAbove => [Yes, Yes, No],
+            Self::CandidateFontWeight | Self::SeparateFonts => [Yes, Yes, Yes],
+            Self::VerticalReverseAbove => [Yes, Yes, Todo],
+            // Linux 的前端每帧只收一张位图
+            Self::Animations => [Yes, Yes, Todo],
             Self::PairPunctuation => [Yes, Yes, Todo],
         }
     }
@@ -238,6 +254,7 @@ impl Feature {
             Self::AutoSpace => "中文与英文、数字之间自动加空格",
             Self::StatusBar => "悬浮状态条",
             Self::MenubarIndicator => "菜单栏中 / 英状态项",
+            Self::ModeHintAtCaret => "切换提示跟随光标",
             Self::HorizontalGrid => "横排时 ↑ / ↓ 展开成多行",
             Self::GridPageKeys => "横排时翻页键展开成多行",
             Self::GridPageKeysByRow => "横排矩阵展开后翻页键逐行移动",
@@ -265,8 +282,11 @@ impl Feature {
             Self::SingleChars => "组句时切换单字模式",
             Self::NextWord => "组句时按词跳",
             Self::SyllableJump => "按音节首字母跳光标",
-            Self::CandidateFontWeight => "候选字粗细",
+            Self::CompositionEditing => "删除音节与清空组句",
+            Self::CandidateFontWeight => "候选字与译文粗细",
+            Self::SeparateFonts => "英文与译文单独选字体",
             Self::VerticalReverseAbove => "竖排在光标上方时倒着排",
+            Self::Animations => "候选窗口动画",
             Self::PairPunctuation => "成对符号自动补全",
             Self::Pronounce => "发音（朗读高亮的候选）",
             Self::PickChar => "以词定字快捷键",
@@ -293,6 +313,7 @@ impl Feature {
             Self::RememberModePerApp => &[(PageId::Language, "language.remember_per_app")],
             Self::AutoSpace => &[(PageId::Language, "language.auto_space")],
             Self::MenubarIndicator => &[(PageId::Language, "language.menubar_indicator")],
+            Self::ModeHintAtCaret => &[(PageId::Language, "language.mode_hint_at_caret")],
             Self::ExtraPageKeys => &[(PageId::Shortcuts, "shortcuts.extra_page_keys")],
             Self::EnterTranslation => &[(PageId::Shortcuts, "shortcuts.enter_translation")],
             Self::CommitKeys => &[
@@ -330,8 +351,23 @@ impl Feature {
                 (PageId::Shortcuts, "shortcut.next_word"),
             ],
             Self::SyllableJump => &[(PageId::Shortcuts, "shortcuts.syllable_jump")],
-            Self::CandidateFontWeight => &[(PageId::Appearance, "appearance.candidate_weight")],
+            Self::CompositionEditing => &[
+                (PageId::Shortcuts, "shortcuts.delete_syllable"),
+                (PageId::Shortcuts, "shortcut.delete_syllable"),
+                (PageId::Shortcuts, "shortcuts.cancel_composition"),
+                (PageId::Shortcuts, "shortcut.cancel_composition"),
+            ],
+            Self::CandidateFontWeight => &[
+                (PageId::Appearance, "appearance.candidate_weight"),
+                (PageId::Appearance, "appearance.annotation_weight"),
+            ],
+            Self::SeparateFonts => &[
+                (PageId::Appearance, "appearance.candidate_latin_font"),
+                (PageId::Appearance, "appearance.annotation_font"),
+                (PageId::Appearance, "appearance.annotation_latin_font"),
+            ],
             Self::VerticalReverseAbove => &[(PageId::Appearance, "appearance.reverse_above")],
+            Self::Animations => &[(PageId::Appearance, "appearance.animations")],
             Self::VClipboardArg => &[(PageId::Shortcuts, "shortcuts.v_clipboard_cb")],
             Self::PairPunctuation => &[
                 (PageId::Language, "language.pair_punctuation"),

@@ -46,7 +46,11 @@ impl Engine {
             break;
         }
         // 二、拆字：`chefu` → 车 + 甫 → 辅
-        for hit in crate::chaizi::lookup(code, HINT_LIMIT) {
+        let hits = self
+            .char_tables
+            .get()
+            .map(|table| table.lookup(code, HINT_LIMIT));
+        for hit in hits.into_iter().flatten() {
             if chars.len() >= HINT_LIMIT {
                 break;
             }
@@ -240,6 +244,7 @@ impl Engine {
             translation: None,
             aux_code: None,
             comment: None,
+            misreading: Vec::new(),
         })
     }
 

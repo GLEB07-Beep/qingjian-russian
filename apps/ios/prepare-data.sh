@@ -22,7 +22,7 @@ mkdir -p "$OUT_DIR"
 
 if [[ -n "$GEN_DIR" && -f "$GEN_DIR/dict.qj" ]]; then
   echo "==> Bundling real mmap data from $GEN_DIR"
-  for file in dict.qj zhangju-lite.qjm english.qj glossary-en.qj glossary-zh.qj reigns.tsv; do
+  for file in dict.qj zhangju-lite.qjm english.qj glossary-en.qj glossary-zh.qj reigns.tsv misreadings.tsv; do
     if [[ -f "$GEN_DIR/$file" ]]; then
       cp "$GEN_DIR/$file" "$OUT_DIR/$file"
     fi
@@ -36,8 +36,13 @@ if [[ -n "$GEN_DIR" && -f "$GEN_DIR/dict.qj" ]]; then
     mkdir -p "$OUT_DIR/dicts"
     cp "$GEN_DIR/dicts/idioms.qj" "$OUT_DIR/dicts/idioms.qj"
   fi
+  # 拆字表与笔顺表
+  if [[ -d "$GEN_DIR/chars" ]]; then
+    cp -R "$GEN_DIR/chars" "$OUT_DIR/chars"
+  fi
 else
   echo "==> data/generated/dict.qj not found; falling back to assets/sample/"
+  cp -R "$REPO_ROOT/assets/sample/chars" "$OUT_DIR/chars"
   for file in dict.tsv english.tsv glossary-en.tsv; do
     if [[ -f "$REPO_ROOT/assets/sample/$file" ]]; then
       cp "$REPO_ROOT/assets/sample/$file" "$OUT_DIR/$file"

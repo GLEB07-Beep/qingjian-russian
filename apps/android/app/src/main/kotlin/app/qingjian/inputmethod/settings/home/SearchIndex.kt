@@ -14,6 +14,7 @@ import app.qingjian.inputmethod.settings.page.DictionariesActivity
 import app.qingjian.inputmethod.settings.page.GameKeyboardActivity
 import app.qingjian.inputmethod.settings.page.InputSettingsActivity
 import app.qingjian.inputmethod.settings.page.KeyboardSettingsActivity
+import app.qingjian.inputmethod.settings.page.VocabularyActivity
 import app.qingjian.inputmethod.settings.page.VoiceSettingsActivity
 
 /**
@@ -33,9 +34,13 @@ object SearchIndex {
             MainActivity::class.java, R.string.app_name,
             R.string.learning_language_title to R.string.learning_language_note,
         ) + page(
+            VocabularyActivity::class.java, R.string.tab_vocabulary,
+            R.string.vocabulary_record_title to R.string.vocabulary_record_note,
+        ) + page(
             InputSettingsActivity::class.java, R.string.page_input,
             R.string.section_layout to null,
             R.string.spelling_correction_title to R.string.spelling_correction_note,
+            R.string.misreading_correction_title to R.string.misreading_correction_note,
             R.string.zero_initial_abbreviation_title to R.string.zero_initial_abbreviation_note,
             R.string.hold_selections_title to R.string.hold_selections_note,
             R.string.fuzzy_title to R.string.fuzzy_note,
@@ -131,6 +136,9 @@ object SearchIndex {
             R.string.logs_export_title to R.string.logs_export_short_note,
         ) + page(
             AboutActivity::class.java, R.string.page_about,
+            R.string.about_auto_check to R.string.about_auto_check_note,
+            R.string.about_channel to R.string.about_channel_note,
+            R.string.about_check_update to null,
             R.string.about_local_title to R.string.about_local_note,
             R.string.about_license_title to R.string.about_license_note,
         )

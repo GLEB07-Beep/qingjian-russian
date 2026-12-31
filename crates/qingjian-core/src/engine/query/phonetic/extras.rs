@@ -1,11 +1,18 @@
 //! 拼音侧的附加候选（整句、英文词与补全、快捷、emoji）按「中文优先」与否排进词级候选后面。
 
+use crate::engine::keys::matches_patterns;
 use crate::engine::query::EnglishTail;
 use crate::{Candidate, CandidateKind, Engine, Segmentation, correction};
 
 /// 排附加候选要用的查询状态，由 `query_phonetic_standard` 算好传进来。
 pub(super) struct Extras<'a> {
     pub segmentations: &'a [Segmentation],
+
+    /// 拼写纠错生效前的原始完整切分（未纠错时为空）。
+    pub raw_segmentations: &'a [Segmentation],
+
+    /// 原始输入是否无残尾。
+    pub raw_tail_empty: bool,
 
     /// 敲的键（快捷候选按键认，双拼下也是）。
     pub keys: &'a str,
@@ -78,6 +85,13 @@ impl Engine {
         }
         // 整句也是中文：英文候选按 `english_min_position` 让位（缺省不限制）
         self.place_english(items);
+        // 常见错音容错：严格压在合法整词之后、长补全与单字之前，排在 emoji 之前以免挤开首位词的配图
+        self.insert_phonetic_misreadings(
+            items,
+            extras.segmentations,
+            extras.raw_segmentations,
+            extras.raw_tail_empty,
+        );
         // 快捷候选按敲的键认（`rq` 日期），双拼下也是
         self.insert_shortcuts(items, extras.keys);
         self.insert_emoji(items);
@@ -88,12 +102,7 @@ impl Engine {
 /// 词级候选里有没有一个词逐音节盖满整段切分。
 fn has_whole_word(items: &[Candidate], best: &Segmentation) -> bool {
     let patterns = best.patterns();
-    items.iter().any(|c| {
-        c.kind == CandidateKind::Chinese
-            && c.syllables.len() == patterns.len()
-            && c.syllables
-                .iter()
-                .zip(&patterns)
-                .all(|(syllable, pattern)| pattern.accepts(syllable))
-    })
+    items
+        .iter()
+        .any(|c| c.kind == CandidateKind::Chinese && matches_patterns(&c.syllables, &patterns))
 }

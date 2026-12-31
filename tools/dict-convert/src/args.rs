@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::chaizi::ChaiziOptions;
-use crate::mmh::MmhReferenceOptions;
 use crate::stroke::StrokeOptions;
 
 #[derive(Debug, Parser)]
@@ -104,8 +103,8 @@ pub enum Command {
     },
 
     /// 拆字表：開放詞典網拆字字典（简体 + 繁体）+ 词库读音 + 繁简索引
-    /// → `chaizi.tsv`（`字\t读音\t拆法部件\t拆法读音`），编进 Core 给问字模式按部件读音或笔画找字。
-    /// 生成后放到 `crates/qingjian-core/data/chaizi.tsv`（`--out-dir crates/qingjian-core/data`）
+    /// → `chaizi.tsv`（`字\t读音\t拆法部件\t拆法读音\t来源`），问字模式按部件读音找字用。
+    /// 数据在词库仓库 `official/chars/chaizi`（`--out-dir ../qingjian-dicts/official/chars/chaizi`）
     Chaizi(ChaiziOptions),
 
     /// 形码码表（五笔）：Rime `.dict.yaml` → `词\t编码\t词频`。词频由青简词库按词面回填，不用码表自带的权重
@@ -268,13 +267,9 @@ pub enum Command {
         max_chars: usize,
     },
 
-    /// 笔画表：CNS11643 全字庫「筆順資料」+ 大陆序覆盖表 → `codes/stroke.tsv`（随包笔画码表的源数据，见模块文档）。
+    /// 笔顺表：汉字笔画排序数据库（CC0）→ `chars/stroke-order.tsv`（见模块文档）。
     /// 参数的 clap 定义在 `stroke::StrokeOptions`，加参数只动那一处
     Stroke(StrokeOptions),
-
-    /// 笔画对照表：从 hanzi-writer-data（Make Me a Hanzi；Arphic 许可，不进仓库）生成 `stroke --verify`
-    /// 用的两张开发期对照表到 `data/mmh/`（笔画数、首笔几何类别，见模块文档与 ../qingjian-dicts/official/upstream/stroke/README.md）
-    MmhReference(MmhReferenceOptions),
 
     /// 把 `.qj` 压成分发用的 `.qjz`（词库仓库的 Release 附件、设置页导入与下载）：每个输入写 <输出目录>/<主干>.qjz
     Qjz {
@@ -286,7 +281,7 @@ pub enum Command {
     /// 把 TSV 打包成 `.qj` 容器（mmap 直接用，启动近零耗时）：`dict` 读 dict.tsv 写 dict.qj，
     /// `glossary --language en` 读 glossary-en.tsv 写 glossary-en.qj，`wordlist --input english.tsv` 写 english.qj，`pronunciations --input english-ipa.tsv` 写 english-ipa.qj，`codetable --input table.tsv` 写 table.qj；`model` 把导出的三件套目录（缺省 data/models/hanzhang-zhiwei）
     /// 打成一个 .qjm（`--out-dir data/models/hanzhang-zhiwei` 就写回原目录，随包只带这一个文件）；`trigram` 把 `ZYNGRAM1`（`.ngram`）封装成带元数据的 `.qjm`；
-    /// `codes` 是唯一不「原样落盘」的一种：读笔画表与词库，按取码规则算成本地码表 codes/stroke.qj（见 codes 模块）
+    /// `codes` 是唯一不「原样落盘」的一种：读单字表与词库，按取码规则算成随包码表（见 codes 模块），缺省写 codes/stroke.qj
     Pack {
         /// 打包哪种数据
         kind: PackKind,
@@ -295,7 +290,7 @@ pub enum Command {
         #[arg(long, num_args = 1..)]
         input: Vec<PathBuf>,
 
-        /// `codes` 用：笔画表（`stroke` 子命令的产物，`字\t序列`）；缺省 <输出目录>/codes/stroke.tsv
+        /// `codes` 用：单字表（`字\t序列`，笔画表或一字一个字母的字母表）；缺省 <输出目录>/chars/stroke-order.tsv
         #[arg(long)]
         stroke: Option<PathBuf>,
 
@@ -352,7 +347,7 @@ pub enum PackKind {
     /// 词级三元语言模型（`.ngram` → `.qjm`）
     Trigram,
 
-    /// 笔画码表（笔画表 + 词库 → codes/stroke.qj，随包原生码表）
+    /// 辅码码表（单字表 + 词库 → codes/<名字>.qj，随包原生码表）
     Codes,
 
     /// 词表（英文、越南语等，`词\t编码[\t词频]` → <主干>.qj）

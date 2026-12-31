@@ -54,6 +54,9 @@ pub struct InputOptions {
     /// 学习输入习惯（PC 的 `[general] learning`）：关了不再记新的，已学的照常参与排序。
     #[serde(default = "default_true")]
     pub learning: bool,
+    /// 记录生词本（PC 的 `[general] vocabulary`）：关了候选旁仍显示译词，不再记生词与例句。
+    #[serde(default = "default_true")]
+    pub vocabulary: bool,
     /// 是否学习连续上屏的五笔新词，不改变拼音、双拼学习规则。
     #[serde(default = "default_true")]
     pub auto_phrase: bool,
@@ -76,6 +79,10 @@ pub struct InputOptions {
     /// 拼写纠错（PC 的 `[general] spelling_correction`）：关了拼音只按敲的原样与模糊音读。
     #[serde(default = "default_true")]
     pub spelling_correction: bool,
+
+    /// 常见错音容错与正音标注（PC 的 `[general] misreading_correction`），缺省开。
+    #[serde(default = "default_true")]
+    pub misreading_correction: bool,
 
     /// 零声母简写（PC 的 `[general] zero_initial_abbreviation`）：全拼下 a / e / o 代表对应零声母音节，缺省关。
     #[serde(default)]

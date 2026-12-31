@@ -7,4 +7,6 @@ pub mod habits;
 pub mod import;
 pub mod model_index;
 pub mod restore;
+pub mod theme_images;
 pub mod update_check;
+pub mod update_package;

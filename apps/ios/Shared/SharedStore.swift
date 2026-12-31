@@ -48,6 +48,7 @@ enum SharedStore {
         ("SHUANGPIN", "双拼"),
         ("WUBI", "五笔"),
         ("ZHUYIN", "注音"),
+        ("STROKE", "笔画"),
     ]
 
     /// 输入语言列表。
@@ -138,6 +139,7 @@ enum SharedStore {
     static let shuangpinSchemeKey = "qingjian.shuangpin_scheme"
     static let shuangpinRawPreeditKey = "qingjian.shuangpin_raw_preedit"
     static let shuangpinHintsKey = "qingjian.shuangpin_hints"
+    static let codeSchemeKey = "qingjian.code_scheme"
     static let wubiMixedKey = "qingjian.wubi_mixed"
     static let wubiClearOnEmptyKey = "qingjian.wubi_clear_on_empty"
     static let keyboardLayoutKey = "qingjian.layout"
@@ -155,10 +157,12 @@ enum SharedStore {
     static let englishMinPositionKey = "qingjian.english_min_position"
     static let chineseFirstKey = "qingjian.chinese_first"
     static let learningKey = "qingjian.learning"
+    static let vocabularyKey = "qingjian.vocabulary"
     static let autoPhraseKey = "qingjian.auto_phrase"
     static let autoPhraseMaxCharsKey = "qingjian.auto_phrase_max_chars"
     static let holdSelectionsKey = "qingjian.hold_selections"
     static let spellingCorrectionKey = "qingjian.spelling_correction"
+    static let misreadingCorrectionKey = "qingjian.misreading_correction"
     static let zeroInitialAbbreviationKey = "qingjian.zero_initial_abbreviation"
     static let emojiCountKey = "qingjian.emoji_count"
     static let kaomojiCountKey = "qingjian.kaomoji_count"

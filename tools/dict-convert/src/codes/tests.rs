@@ -51,11 +51,13 @@ fn maps_stroke_codes_to_keys() {
     assert_eq!(key('3'), Some('p'));
     assert_eq!(key('4'), Some('n'));
     assert_eq!(key('5'), Some('z'));
-    assert_eq!(key('n'), Some('n'));
+    for stroke in ['h', 's', 'p', 'n', 'z'] {
+        assert_eq!(key(stroke), Some(stroke));
+    }
     assert_eq!(key('x'), None);
     assert_eq!(key(' '), None);
 
-    let table = table("一\t1235\n丶\t4\n捺\tn\n# 注释\n");
+    let table = table("一\t1235\n丶\tn\n捺\tn\taux\n# 注释\n");
     assert_eq!(table.get('一'), Some("hspz"));
     assert_eq!(table.get('丶'), Some("n"));
     assert_eq!(table.get('捺'), Some("n"));
@@ -64,13 +66,24 @@ fn maps_stroke_codes_to_keys() {
     assert!(!table.is_empty());
 }
 
+/// 字母表：单字就是那个字母，词取每字的字母，四字以上取前三字与末字。
+#[test]
+fn letter_tables_code_words_by_each_character() {
+    let table = table("你\tr\n说\ty\n到\tz\n好\tn\n的\tb\n");
+    assert_eq!(word_code("你", &table).as_deref(), Some("r"));
+    assert_eq!(word_code("你说", &table).as_deref(), Some("ry"));
+    assert_eq!(word_code("你说到好的", &table).as_deref(), Some("ryzb"));
+}
+
 /// 笔画表的坏行直接报错，不静默吞掉。
 #[test]
 fn rejects_bad_stroke_table_lines() {
     for source in [
         "开\t1\nx\n",     // 缺第二个字段
         "开 1\n",         // 没有分隔符
-        "开\tx\n",        // 认不出的笔画码（产物只有 1 2 3 5 与 n）
+        "开\t9\n",        // 认不出的笔画码
+        "开\txy\n",       // 字母表只认单个字母
+        "开\tX\n",        // 字母表只认小写
         "开\t\n",         // 空序列
         "开\t1\n开\t2\n", // 一个字两条序列
     ] {

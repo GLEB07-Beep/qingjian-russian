@@ -1,7 +1,9 @@
 //! 录快捷键：哪几项能录、按下的键能不能用（缺修饰键、跟别的撞了），以及各平台给人看的写法。
 
 use bamboo_slip::{KeyCode, KeyPress};
-use qingjian_platform::{CommitKey, Config, KeyCombo, Modifiers, QuickSelectKeys, ShortcutConfig};
+use qingjian_platform::{
+    CommitKey, CommitKeySet, Config, KeyCombo, Modifiers, QuickSelectKeys, ShortcutConfig,
+};
 
 use crate::i18n::{tr, tr_args};
 use crate::support::Feature;
@@ -38,11 +40,17 @@ pub enum Shortcut {
     NextWord,
     /// 组句时以词定字：按一下取高亮候选的第一个字，带 Shift 取最后一个字。
     PickChar,
+
+    /// 组句时删除光标前一个音节。
+    DeleteSyllable,
+
+    /// 取消整段组句，不上屏。
+    CancelComposition,
 }
 
 impl Shortcut {
     #[cfg(test)]
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Translation,
         Self::TranslationSecond,
         Self::TranslateSelection,
@@ -60,6 +68,8 @@ impl Shortcut {
         Self::SingleChars,
         Self::NextWord,
         Self::PickChar,
+        Self::DeleteSyllable,
+        Self::CancelComposition,
     ];
 
     pub fn title(self) -> &'static str {
@@ -81,6 +91,8 @@ impl Shortcut {
             Self::SingleChars => tr("shortcut.single_chars"),
             Self::NextWord => tr("shortcut.next_word"),
             Self::PickChar => tr("shortcut.pick_char"),
+            Self::DeleteSyllable => tr("shortcut.delete_syllable"),
+            Self::CancelComposition => tr("shortcut.cancel_composition"),
         }
     }
 
@@ -104,6 +116,8 @@ impl Shortcut {
             Self::SingleChars => ("shortcut", "single_chars"),
             Self::NextWord => ("shortcut", "next_word"),
             Self::PickChar => ("shortcut", "pick_char"),
+            Self::DeleteSyllable => ("shortcut", "delete_syllable"),
+            Self::CancelComposition => ("shortcut", "cancel_composition"),
         }
     }
 
@@ -118,7 +132,9 @@ impl Shortcut {
             | Self::Clipboard
             | Self::SingleChars
             | Self::NextWord
-            | Self::PickChar => tr("shortcut.prompt_combo"),
+            | Self::PickChar
+            | Self::DeleteSyllable
+            | Self::CancelComposition => tr("shortcut.prompt_combo"),
             Self::AuxCodeKey
             | Self::AuxCodeGatherKey
             | Self::SelectSecond
@@ -164,9 +180,8 @@ impl Shortcut {
             Self::NextWord => {
                 combo_label(shortcut.next_word.unwrap_or(KeyCombo::NEXT_WORD_DEFAULT))
             }
-            // 以词定字缺省关着：没配就显示「未设置」（`shortcut.unset`）
-            Self::PickChar => shortcut
-                .pick_char
+            Self::PickChar | Self::DeleteSyllable | Self::CancelComposition => self
+                .combo(config)
                 .map(combo_label)
                 .unwrap_or_else(|| tr("shortcuts.unset").to_owned()),
         }
@@ -207,15 +222,63 @@ impl Shortcut {
                     .unwrap_or(KeyCombo::NEXT_WORD_DEFAULT),
             ),
             Self::PickChar => config.shortcut.pick_char,
+            Self::DeleteSyllable if Feature::CompositionEditing.here() => {
+                config.shortcut.delete_syllable
+            }
+            Self::CancelComposition if Feature::CompositionEditing.here() => {
+                config.shortcut.cancel_composition
+            }
             _ => None,
         }
     }
 
-    /// 两个上屏键现在的值；别的项是 `None`。
-    fn commit_key(self, config: &Config) -> Option<CommitKey> {
+    /// 开启时的预设键与手动录下的组合键要过同一套撞键检查。
+    pub fn composing_clash(self, combo: KeyCombo, config: &Config) -> Option<String> {
+        let shortcut = &config.shortcut;
+        let other = [
+            Self::TranslateSelection,
+            Self::Predict,
+            Self::Pronounce,
+            Self::TranslatePanel,
+            Self::Clipboard,
+            Self::SingleChars,
+            Self::NextWord,
+            Self::PickChar,
+            Self::DeleteSyllable,
+            Self::CancelComposition,
+        ]
+        .into_iter()
+        .find(|other| *other != self && other.combo(config) == Some(combo));
+        let clash = |title: &str| Some(tr_args("shortcut.clash", &[("other", &title)]));
+        if let Some(other) = other {
+            return clash(other.title());
+        }
+        if matches!(self, Self::DeleteSyllable | Self::CancelComposition) {
+            if shortcut.toggle_punctuation == Some(combo) {
+                return clash(&tr_args(
+                    "shortcuts.punctuation_width",
+                    &[("key", &combo_label(combo))],
+                ));
+            }
+            if shortcut.toggle_traditional == Some(combo) {
+                return clash(tr("shortcuts.traditional"));
+            }
+        }
+        let (first, second) = shortcut.translation_keys();
+        if combo.key.is_ascii_digit() && combo.modifiers == first {
+            return clash(Self::Translation.title());
+        }
+        if combo.key.is_ascii_digit() && combo.modifiers == second {
+            return clash(Self::TranslationSecond.title());
+        }
+        None
+    }
+
+    /// 两组上屏键现在的值；别的项是 `None`。
+    fn commit_keys(self, config: &Config) -> Option<&CommitKeySet> {
         match self {
-            Self::CommitCandidate => Some(config.shortcut.commit_candidate),
-            Self::CommitRaw => Some(config.shortcut.commit_raw),
+            Self::CommitCandidate => Some(&config.shortcut.commit_candidate),
+            Self::CommitRaw => Some(&config.shortcut.commit_raw),
             _ => None,
         }
     }
@@ -233,9 +296,14 @@ impl Shortcut {
                 if !qingjian_core::is_valid_aux_code_key(key, config.general.page_keys()) {
                     return Err(tr_args("shortcut.bad_trigger", &[("key", &key)]));
                 }
-                if let Some(other) = [Self::CommitCandidate, Self::CommitRaw]
-                    .into_iter()
-                    .find(|other| other.commit_key(config) == Some(CommitKey::Symbol(key)))
+                if let Some(other) =
+                    [Self::CommitCandidate, Self::CommitRaw]
+                        .into_iter()
+                        .find(|other| {
+                            other
+                                .commit_keys(config)
+                                .is_some_and(|keys| keys.contains(CommitKey::Symbol(key)))
+                        })
                 {
                     return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
                 }
@@ -278,9 +346,14 @@ impl Shortcut {
                         return Err(tr_args("shortcut.is_aux_key", &[("key", &key)]));
                     }
                 }
-                if let Some(other) = [Self::CommitCandidate, Self::CommitRaw]
-                    .into_iter()
-                    .find(|other| other.commit_key(config) == Some(CommitKey::Symbol(key)))
+                if let Some(other) =
+                    [Self::CommitCandidate, Self::CommitRaw]
+                        .into_iter()
+                        .find(|other| {
+                            other
+                                .commit_keys(config)
+                                .is_some_and(|keys| keys.contains(CommitKey::Symbol(key)))
+                        })
                 {
                     return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
                 }
@@ -343,7 +416,10 @@ impl Shortcut {
                 } else {
                     Self::CommitCandidate
                 };
-                if other.commit_key(config) == Some(key) {
+                if other
+                    .commit_keys(config)
+                    .is_some_and(|keys| keys.contains(key))
+                {
                     return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
                 }
                 Ok(key.key_string())
@@ -375,6 +451,8 @@ impl Shortcut {
                     Self::Predict,
                     Self::Pronounce,
                     Self::TranslatePanel,
+                    Self::DeleteSyllable,
+                    Self::CancelComposition,
                 ] {
                     if other.combo(config) == Some(combo) {
                         return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
@@ -382,7 +460,11 @@ impl Shortcut {
                 }
                 Ok(combo.key_string())
             }
-            Self::SingleChars | Self::NextWord | Self::PickChar => {
+            Self::SingleChars
+            | Self::NextWord
+            | Self::PickChar
+            | Self::DeleteSyllable
+            | Self::CancelComposition => {
                 let key = match &press.key {
                     KeyCode::Character(text) => {
                         single(text).filter(|key| key.is_ascii_alphanumeric())
@@ -397,22 +479,8 @@ impl Shortcut {
                     modifiers,
                     key: key.to_ascii_lowercase(),
                 };
-                for other in [
-                    Self::TranslateSelection,
-                    Self::Predict,
-                    Self::Pronounce,
-                    Self::TranslatePanel,
-                    Self::Clipboard,
-                ] {
-                    if other.combo(config) == Some(combo) {
-                        return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
-                    }
-                }
-                // 这几项都只在组句时拿走，彼此不能是同一个键
-                for other in [Self::SingleChars, Self::NextWord, Self::PickChar] {
-                    if other != self && other.combo(config) == Some(combo) {
-                        return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
-                    }
+                if let Some(reason) = self.composing_clash(combo, config) {
+                    return Err(reason);
                 }
                 // 以词定字不能与翻页键撞（缺省是 `[` `]`，用户换了哪组就避开哪组）
                 if self == Self::PickChar {
@@ -428,16 +496,6 @@ impl Shortcut {
                             &[("key", &key.to_string())],
                         ));
                     }
-                }
-                // 组句中「译词修饰键 + 数字」上屏译词
-                let (first, second) = config.shortcut.translation_keys();
-                if key.is_ascii_digit() && (modifiers == first || modifiers == second) {
-                    let other = if modifiers == first {
-                        Self::Translation
-                    } else {
-                        Self::TranslationSecond
-                    };
-                    return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
                 }
                 Ok(combo.key_string())
             }
@@ -467,6 +525,8 @@ impl Shortcut {
                     Self::TranslatePanel,
                     Self::SingleChars,
                     Self::NextWord,
+                    Self::DeleteSyllable,
+                    Self::CancelComposition,
                 ]
                 .into_iter()
                 .find(|other| *other != self && other.combo(config) == Some(combo))
@@ -489,6 +549,13 @@ impl Shortcut {
                     .find(|(other, keys)| *other != self && *keys == modifiers)
                 {
                     return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
+                }
+                for other in [Self::DeleteSyllable, Self::CancelComposition] {
+                    if other.combo(config).is_some_and(|combo| {
+                        combo.key.is_ascii_digit() && combo.modifiers == modifiers
+                    }) {
+                        return Err(tr_args("shortcut.clash", &[("other", &other.title())]));
+                    }
                 }
                 Ok(modifiers.key())
             }

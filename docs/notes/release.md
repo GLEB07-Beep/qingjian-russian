@@ -14,12 +14,11 @@
    还有三平台共用的设置程序 `apps/settings/Cargo.toml`（关于页、手动检查更新、系统信息读它自己的版本，带 `-dev` 就当本地开发版不检查更新；门禁会查它），
    然后 `cargo update --workspace --offline` 同步 `Cargo.lock`。改完 `git grep -n '^version = "' apps/*/Cargo.toml apps/*/*/Cargo.toml` 核一遍。
    **发版之间版本号一直带 `-dev`**（Rust nightly / Firefox Nightly 那套）：Cargo.toml 写 `0.1.5-dev`，打包脚本再接上 git 短哈希，
-   本地装的、CI 中间构建的都显示 `0.1.5-dev-1a2b3c4`（工作区有改动加 `+`），测试时一眼知道装的是哪个提交；版本号干净的一定是线上包；带 `-dev` 的标签 CI 直接拒绝。
+   本地装的、CI 中间构建的都显示 `0.1.5-dev-1a2b3c4`（工作区有改动加 `+`），测试时一眼知道装的是哪个提交；版本号干净的一定是线上包；带 `-dev` 的标签 CI 直接拒绝。测试版不改这里的版本号，见下面「测试版」。
    pkg 的 `--version`、Inno 的 `VersionInfoVersion` 只认数字点号，`bundle.sh` / `build.ps1` 去掉后缀再传，文件名保留完整版本。
 2. `CHANGELOG.md` 顶上那一节把「未发布」换成日期：`## <版本> · <日期> · <渠道>`，一行一条、面向用户的措辞，写法见下面「更新日志的写法」；
    定稿后跑 `python3 tools/release/releases_json.py --check`，有警告先改掉。
-   渠道是**更新渠道**（2026-09-17 定）：定期发的版本标 `stable`、版本号干净（`0.1.4`）；中间放给测试者的版本标 `alpha` / `beta` / `rc`，
-   版本号带同名预发布后缀（`0.1.5-beta.1`），`release.yml` 见到后缀就把 GitHub Release 标成预发布、不抢 latest。
+   渠道是**更新渠道**：正式版标 `stable`、版本号干净（`0.1.4`）；测试版的日志单独写在 `docs/changelog/`，渠道标 `beta`（见下面「测试版」）。
    「产品还在测试期」由 0.x 的版本号表达，不占渠道字段；0.1.2 及更早的条目标的 `beta` 是旧含义，不回改。
    **更新日志手写，不由提交自动生成**：发版前按上个标签以来的 `git log` 起草几条，人审一遍再定稿。
    标题下可以写一行 `网盘：[夸克网盘](链接)`（GitHub 下载不方便的用户用）：它不算更新条目，Release 说明把它放在最前面，`releases.json` 单独输出成 `mirrors`，官网显示成按钮。
@@ -29,12 +28,14 @@
    新文件随下一个提交进库（`tests/config_history.rs` 要求以后的版本都读得进它）。
 5. CI 跑完、GitHub Release 转正后，`tools/release/gitee-release.sh v<版本>` 在 Gitee 镜像上建同名发行版（官网下载页有它的链接）：
    标题、说明、预发布照搬 GitHub Release，不传安装包。要对 Gitee 仓库有推送权限的 `GITEE_TOKEN`；标签由镜像同步过去，还没到就先在 Gitee 仓库页点同步。
+   测试版与正式版都要把安装包传到 GitLab 的同名发行版（`glab release create <标签> --use-package-registry <附件…>`，标签先推过去）：
+   设置里「下载更新」同时连 GitHub 与 GitLab，`releases.json` 的 `mirror_urls` 指着 `packages/generic/qingjian/<标签>/<文件名>`，没传就只能走 GitHub。
 6. 紧接一个普通提交把版本号改成下一个开发版（`0.1.5-dev`），再跑 `python3 tools/release/rotate_changelog.py --next 0.1.5`：
    CHANGELOG 顶上加 `## 0.1.5 · 未发布 · stable`，上一版挪进 `docs/changelog/<版本>.md`，`CHANGELOG.md` 只留未发布与刚发的这一版；-dev 版本永远没有标签与 Release。
 
 `release.yml` 的流程：
 
-- `prepare`（`ubuntu-26.04`）：门禁（要打的平台版本号都与标签一致、不带 `-dev`、标签在 main 上、配了索引签名密钥）→ 用 CHANGELOG 那一节加各平台未签名提示建**草稿** Release。
+- `prepare`（`ubuntu-26.04`）：门禁（要打的平台版本号都与标签一致、不带 `-dev`，测试版的要求见「测试版」；标签在 main 上、配了索引签名密钥与 macOS 签名公证的七个 Secrets）→ 用 CHANGELOG 那一节加各平台未签名提示建**草稿** Release。
 - `macos`（`macos-26`）、`windows`（`windows-latest`）、`android`（`ubuntu-26.04`）并行：下载产品数据 → 打包 → `tools/release/upload-build.sh` 把安装包和
   这个平台的 `SHA256SUMS-<平台>`、`build-info-<平台>.json` 片段传到草稿上。
 - `linux-packages`（`ubuntu-26.04`）与它们并行：在容器里打 deb / rpm（`apps/linux/packaging/build.sh`，含设置程序，见 [linux-packaging.md](linux-packaging.md)），在 Debian 13、Ubuntu 26.04、Fedora 42 的干净容器里装一遍自检，
@@ -53,10 +54,30 @@
 官网由 Cloudflare Workers Builds 按官网仓库的提交自动构建，没有可调用的构建钩子，所以主仓库靠**往官网仓库推一个小提交**来触发：
 `tools/release/bump-website.sh` 把版本标签与文档提交号写进官网的 `src/content/upstream.json` 并提交推送（提交者 qingjian-ci）。
 配了 `QINGJIAN_WEB_TOKEN`（对 qingjian-web 有 Contents: read and write 的 fine-grained PAT）release.yml 末尾自动做；
-官网文档只随发版更新（`docs/user/` 平时改动不推官网，免得文档领先于用户装到的版本）。没配就在官网仓库随便提交一次（或本地跑这个脚本）。
+官网文档只随正式版更新（`docs/user/` 平时改动不推官网，免得文档领先于用户装到的版本）。没配就在官网仓库随便提交一次（或本地跑这个脚本）。
 官网构建时才拉最新 Release 的 `releases.json` 与主仓库 `docs/user`，所以提交内容本身不重要，`upstream.json` 只是留个记录、顺便让文档按记下的提交号拉（版本对得上）。
 
 Rust 工具链由 `rust-toolchain.toml` 钉版本（现在 1.100.0），各 workflow 里 `dtolnay/rust-toolchain` 的 `toolchain:` 输入写同一个号；升级 Rust 时一起改。
+
+## 测试版
+
+正式版之前放给测试者的包，全平台或单平台都行。先写这一版的更新日志 `docs/changelog/0.4.3-beta.1.md` 并合进 main，再在 main 的提交上打标签，标签说明从日志生成：
+
+```sh
+python3 tools/release/releases_json.py --check
+python3 tools/release/releases_json.py --notes-for 0.4.3-beta.1 | git tag -a v0.4.3-beta.1 --cleanup=whitespace -F -
+git push origin v0.4.3-beta.1
+```
+
+- **版本号**：`<下一个正式版>-beta.<N>`，N 从 1 往后加，全平台与单平台共用一套序号、不重复用；到下一个正式版重新从 1 数。检查更新按 N 比新旧。
+- **单平台**：`macos-v` / `windows-v` / `linux-v` / `android-v` 加版本号，如 `windows-v0.4.3-beta.2`，只打那一个平台。
+- **不改版本号**：仓库里一直是 `0.4.3-dev`，各平台 job 用 `tools/release/stamp_version.py` 临时把版本号写进 `Cargo.toml` 与 `Cargo.lock`。
+- **短哈希**：打包脚本自动接上，安装包叫 `qingjian-0.4.3-beta.1-1a2b3c4-<平台>-<cpu>…`，「关于」页同样带；标签与 `releases.json` 里的版本号不带。
+- **更新日志**：每个测试版一个文件，标题写 `## 0.4.3-beta.1 · <日期> · beta`，写法与正式版相同，只写相对上一个版本（含测试版）的变化，想让人重点试的写在那一条里。`CHANGELOG.md` 不写测试版。
+  `releases.json` 的更新日志取这个文件，没有文件时取 Release 说明。标签说明成为 Release 说明的开头，后面自动接上个版本标签以来的提交列表（`tools/release/beta-notes.sh`）。不带说明的标签会被拒绝。
+- **门禁**：除正式版那几条外，仓库里的版本号要是对应的 `-dev`，这个提交在 main 上的 `ci.yml` 要已经通过。CI 还在跑就等它跑完，再重跑 `prepare`。
+- **发到哪**：GitHub 预发布，不抢 latest；进 `releases.json`，只有把更新渠道切到「测试版」的用户收到提示。官网会重新构建，用户文档仍停在上一个正式版。
+- 没合并的 PR 不走这条（会用上签名密钥），在本机或测试机上打包。
 
 ## 各平台的特别之处
 
@@ -68,8 +89,7 @@ Rust 工具链由 `rust-toolchain.toml` 钉版本（现在 1.100.0），各 work
   安装与源码安装走同一份清单与校验；打完先装进临时目录冒烟测试（文件齐、校验过、`ldd` 无缺库）再上传。
   插件链接构建机的 Fcitx5（`build-info.json` 的 `platforms.linux.runner` 记了版本），所以只承诺 Ubuntu 26.04，其他发行版走源码安装。
 - **Android**：runner 自带 SDK 与 JDK，job 里按 `app/build.gradle.kts` 的 `ndkVersion` 装 NDK、装 cargo-ndk，`./gradlew assembleRelease` 带产品数据出 arm64 APK，
-  签名用 Secrets 里的密钥库（见下文「签名与公证」），`apksigner verify` 过了才上传。只出 APK，不进应用商店；官网下载页与软件内检查更新现在都不认 `android`，
-  `releases.json` 里有这条但它们会跳过，用户从 GitHub Release 下载。
+  签名用 Secrets 里的密钥库（见下文「签名与公证」），`apksigner verify` 过了才上传。只出 APK，不进应用商店；Android 宿主应用的「关于」页会读签过名的 `releases.json` 检查新版本（支持正式版 / 测试版渠道，点下载跳浏览器打开 APK 或镜像链接），官网下载页目前跳过 `android`。
 - **官网**：安装包按文件名识别平台（`ASSET_KINDS`），下载页按访问者平台取「有该平台安装包的最新版本」（`latestFor`）；0.1.3 及更早按平台分开的 Release 照样识别，同版本号合在一条里。
 
 ## 提交前检查与 CI
@@ -89,7 +109,7 @@ cargo 命令全 `--locked`（含 `bundle.sh` 与 `build.ps1`）。普通 CI 只�
 |---|---|---|
 | `.github/workflows/ci.yml` | push main、PR | Linux 上 `cargo fmt --check` / clippy / test，排除 `qingjian-macos`（IMK 外壳只能在 macOS 编译，macOS runner 计费是 Linux 的 10 倍） |
 | `.github/workflows/clipboard-release.yml` | 推 `clipboard-v*` 标签 | 打青简剪贴板的独立安装包，发到 qingjian-clipboard 的 Release（见下文「青简剪贴板」） |
-| `.github/workflows/release.yml` | 推 `v*`（全部平台）或 `macos-v*` / `windows-v*` / `linux-v*` / `android-v*`（单平台）标签 | `prepare` 门禁并建草稿 Release → `macos` / `windows` / `linux-packages` / `linux-appimage` / `android` 并行打包上传 → `publish` 合并摘要、转正、生成 `releases.json`、触发官网构建（见上文） |
+| `.github/workflows/release.yml` | 推 `v*`（全部平台）或 `macos-v*` / `windows-v*` / `linux-v*` / `android-v*`（单平台）标签，正式版与 `-beta.<N>` 测试版都是它 | `prepare` 门禁并建草稿 Release → `macos` / `windows` / `linux-packages` / `linux-appimage` / `android` 并行打包上传 → `publish` 合并摘要、转正、生成 `releases.json`、触发官网构建（见上文） |
 
 ## 产品数据从哪来
 
@@ -123,9 +143,8 @@ cargo 命令全 `--locked`（含 `bundle.sh` 与 `build.ps1`）。普通 CI 只�
 
 ## 签名与公证
 
-没有证书时 CI 照样出包（ad-hoc 签名，Release 说明里自动加一句「首次打开要在隐私与安全性里放行」）。
-Apple Developer 账号有了以后，在仓库 Secrets 里配齐 `release.yml` 头部注释列的七个值（.p12 与 .p8 都 base64），
-下一次发版就是签名 + 公证 + 钉票据的包，用户下载双击即装。`bundle.sh` 本身通过 `QINGJIAN_SIGN_IDENTITY` /
+macOS 的包由 CI 签名、公证、钉票据，用户下载双击即装。仓库 Secrets 里要有 `release.yml` 头部注释列的七个值（.p12 与 .p8 都 base64），缺一个门禁就停下：
+没签名的包会被系统拦下，已装的用户升级后辅助功能授权也会失效。`bundle.sh` 本身通过 `QINGJIAN_SIGN_IDENTITY` /
 `QINGJIAN_INSTALLER_IDENTITY` / `QINGJIAN_NOTARY_PROFILE` 三个环境变量工作，本机有证书也能这样打。
 
 **Android**：APK 必须签名才装得上，`release.yml` 的 android job 没配密钥库就失败。密钥库只生成一次，**丢了或换了，已装的用户就不能覆盖升级**（只能卸载重装、丢掉学习数据），

@@ -26,6 +26,8 @@ data class InputOptions(
     val traditionalVariant: String = SettingChoices.defaultTraditionalVariant,
     /** 学习输入习惯：关了不再记新的，已学的照常参与排序。 */
     val learning: Boolean = true,
+    /** 记录生词本：关了候选旁仍显示译词，不再记新词与例句。 */
+    val vocabulary: Boolean = true,
     val autoPhrase: Boolean = true,
     val autoPhraseMaxChars: Int = 4,
     /** 打开的随包领域词库（文件名不含扩展名）。 */
@@ -36,6 +38,8 @@ data class InputOptions(
     val holdSelections: Boolean = true,
     /** 拼写纠错（PC 的 `[general] spelling_correction`）：关了拼音只按敲的原样与模糊音读。 */
     val spellingCorrection: Boolean = true,
+    /** 常见错音容错与正音标注（PC 的 `[general] misreading_correction`），缺省开。 */
+    val misreadingCorrection: Boolean = true,
     /** 零声母简写（PC 的 `[general] zero_initial_abbreviation`）：全拼下 a / e / o 代表对应零声母音节，缺省关。 */
     val zeroInitialAbbreviation: Boolean = false,
     /** 中文词上屏后候选条接着给可能跟在后面的词，点了直接上屏。 */
@@ -62,12 +66,14 @@ data class InputOptions(
         .put("learning_language", learningLanguage)
         .put("traditional_variant", traditionalVariant)
         .put("learning", learning)
+        .put("vocabulary", vocabulary)
         .put("auto_phrase", autoPhrase)
         .put("auto_phrase_max_chars", autoPhraseMaxChars.coerceIn(2, 10))
         .put("domains", JSONArray(domains.sorted()))
         .put("disabled_dictionaries", JSONArray(disabledDictionaries.sorted()))
         .put("hold_selections", holdSelections)
         .put("spelling_correction", spellingCorrection)
+        .put("misreading_correction", misreadingCorrection)
         .put("zero_initial_abbreviation", zeroInitialAbbreviation)
         .put("follow_ups", followUps)
         .put("candidate_diff_highlight", candidateDiffHighlight)

@@ -10,6 +10,7 @@ pub enum PageId {
     Candidates,
     Language,
     Appearance,
+    MoreThemes,
     Shortcuts,
     Words,
     Phrases,
@@ -46,11 +47,12 @@ impl PageId {
     ];
 
     /// 全部可访问的页（含下一级页），供搜索索引与文档校验遍历。
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Input,
         Self::Candidates,
         Self::Language,
         Self::Appearance,
+        Self::MoreThemes,
         Self::Shortcuts,
         Self::Words,
         Self::Phrases,
@@ -69,6 +71,11 @@ impl PageId {
         Self::About,
     ];
 
+    /// `--page` 能直接打开的页；认不出的为 `None`。
+    pub fn from_arg(name: &str) -> Option<Self> {
+        (name == "about").then_some(Self::About)
+    }
+
     /// 下一级页所属的上级页；一级页返回 `None`。
     pub fn parent(self) -> Option<Self> {
         match self {
@@ -80,6 +87,7 @@ impl PageId {
             | Self::Glossaries
             | Self::ChineseGloss
             | Self::Codes => Some(Self::Words),
+            Self::MoreThemes => Some(Self::Appearance),
             _ => None,
         }
     }
@@ -114,6 +122,7 @@ impl PageId {
             Self::Candidates => tr("page.candidates"),
             Self::Language => tr("page.language"),
             Self::Appearance => tr("page.appearance"),
+            Self::MoreThemes => tr("more_themes.title"),
             Self::Shortcuts => tr("page.shortcuts"),
             Self::Words => tr("page.words"),
             Self::Phrases => tr("page.phrases"),
@@ -152,7 +161,7 @@ impl PageId {
             Self::Input => Glyph::Keyboard,
             Self::Candidates => Glyph::Candidates,
             Self::Language => Glyph::Language,
-            Self::Appearance => Glyph::Appearance,
+            Self::Appearance | Self::MoreThemes => Glyph::Appearance,
             Self::Shortcuts => Glyph::Command,
             Self::Words => Glyph::Dictionary,
             Self::Cloud => Glyph::Cloud,

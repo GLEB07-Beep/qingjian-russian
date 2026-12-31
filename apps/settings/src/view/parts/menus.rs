@@ -10,9 +10,10 @@ use qingjian_platform::{
 
 use crate::i18n::{CATALOG, tr, tr_args};
 use crate::library::Kind;
-use crate::message::{Message, Popup};
+use crate::message::{Message, Popup, ThemeMessage};
 use crate::support::Feature;
 use crate::view::Page;
+use crate::view::pages::appearance::text::follow_label;
 
 const CODE_OFF_KEY: &str = "off";
 
@@ -39,7 +40,8 @@ pub fn anchor(popup: Popup) -> (&'static str, usize) {
         | Popup::BlockedRow(..)
         | Popup::GlossRow(..) => "row-action",
         Popup::Choice(local) => return (local, 0),
-        Popup::Font => "font",
+        Popup::ThemeCard { index, .. } => return ("theme-card", index),
+        Popup::Font(slot) => return ("font", slot as usize),
         Popup::Scheme => "scheme",
         Popup::Code => "code",
         Popup::AutoPhraseLength => "auto-phrase-length",
@@ -128,6 +130,9 @@ pub fn menu(
     popup: Popup,
     window: (f32, f32),
 ) -> Result<Option<NodeId>, RenderError> {
+    if let Popup::ThemeCard { index, x, y } = popup {
+        return theme_card_menu(ui, page, index, (x as f32, y as f32), window);
+    }
     let rect_key = match popup {
         Popup::PhraseRow(id, _) => ui.key("phrases-table").child(("row-action", id)),
         Popup::LearnedRow(id, _) => ui.key("learned-table").child(("row-action", id)),
@@ -207,15 +212,7 @@ pub fn menu(
         );
     }
     if let Popup::BlockedRow(_, index) = popup {
-        return row_action_menu(
-            ui,
-            page,
-            rect,
-            window,
-            tr("common.edit"),
-            Message::EditBlockedInline(index),
-            Message::DeleteBlockedDirect(vec![index]),
-        );
+        return blocked_row_menu(ui, page, index, rect, window);
     }
     if let Popup::GlossRow(_, index) = popup {
         return row_action_menu(
@@ -245,15 +242,15 @@ pub fn menu(
                     Some(count - 2),
                 )
             }
-            Popup::Font => {
+            Popup::Font(slot) => {
                 let families = page.settings.fonts.as_deref().unwrap_or_default();
-                let labels = std::iter::once(tr("common.follow_theme").to_owned())
+                let labels = std::iter::once(follow_label(&page.settings.config, slot).to_owned())
                     .chain(families.iter().cloned())
                     .collect();
                 let values: Vec<String> = std::iter::once(String::new())
                     .chain(families.iter().cloned())
                     .collect();
-                let active_font = page.settings.config.active_font();
+                let active_font = page.settings.config.active_font(slot);
                 let selected = values.iter().position(|value| value == active_font);
                 ("font", labels, strings(values), selected)
             }
@@ -394,6 +391,7 @@ pub fn menu(
             | Popup::BlockedRow(..)
             | Popup::ChineseGlossTransfer
             | Popup::GlossRow(..)
+            | Popup::ThemeCard { .. }
             | Popup::Choice(_) => return Ok(None),
             Popup::Emoji | Popup::Kaomoji | Popup::Symbols => {
                 let (key, count) = match popup {
@@ -434,8 +432,11 @@ pub fn menu(
             &page.theme,
             "menu",
             move |index| {
-                if popup == Popup::Font {
-                    Message::SetThemeFont(values[index].as_str().unwrap_or_default().to_owned())
+                if let Popup::Font(slot) = popup {
+                    Message::SetThemeFont(
+                        slot,
+                        values[index].as_str().unwrap_or_default().to_owned(),
+                    )
                 } else {
                     Message::set(section, key, values[index].clone())
                 }
@@ -506,6 +507,45 @@ fn glossary_row_menu(
         .map(Some)
 }
 
+/// 用户主题卡片的右键菜单，左上角在指针处：有新版时能更新，都能看详情、移除。
+fn theme_card_menu(
+    ui: &mut Ui<Message>,
+    page: &Page,
+    index: usize,
+    (x, y): (f32, f32),
+    window: (f32, f32),
+) -> Result<Option<NodeId>, RenderError> {
+    let settings = page.settings;
+    let Some(theme) = settings.user_themes().get(index) else {
+        return Ok(None);
+    };
+    let id = theme.id().to_owned();
+    let outdated = settings
+        .gallery
+        .index
+        .entry(&id)
+        .is_some_and(|entry| settings.theme_outdated(&entry) == Some(true));
+    let mut items = Vec::new();
+    let mut messages = Vec::new();
+    if outdated {
+        items.push(tr("dictionaries.update"));
+        messages.push(ThemeMessage::Download(id.clone()));
+    }
+    items.push(tr("more_themes.detail"));
+    messages.push(ThemeMessage::Open(id.clone()));
+    items.push(tr("lists.remove"));
+    messages.push(ThemeMessage::RequestRemove(id));
+    Menu::new(&items, None, (x, y, 0.0, 0.0), window)
+        .build(
+            ui,
+            &page.theme,
+            "menu",
+            move |index| Message::Theme(messages[index].clone()),
+            Message::CloseMenu,
+        )
+        .map(Some)
+}
+
 /// 数据表格页「…」菜单：导入、导出。
 fn transfer_menu(
     ui: &mut Ui<Message>,
@@ -541,6 +581,41 @@ fn row_action_menu(
     let items = [edit_label, tr("common.delete")];
     let messages = [edit_msg, delete_msg];
     Menu::new(&items, None, rect, window)
+        .build(
+            ui,
+            &page.theme,
+            "menu",
+            move |index| messages[index].clone(),
+            Message::CloseMenu,
+        )
+        .map(Some)
+}
+
+/// 屏蔽词一行的菜单：编辑、两种匹配方式（现在用的那种打勾）、删除。
+fn blocked_row_menu(
+    ui: &mut Ui<Message>,
+    page: &Page,
+    index: usize,
+    rect: (f32, f32, f32, f32),
+    window: (f32, f32),
+) -> Result<Option<NodeId>, RenderError> {
+    let Some(word) = page.settings.config.blocked_words.get(index) else {
+        return Ok(None);
+    };
+    let items = [
+        tr("common.edit"),
+        tr("blocked.match_exact"),
+        tr("blocked.match_contains"),
+        tr("common.delete"),
+    ];
+    let messages = [
+        Message::EditBlockedInline(index),
+        Message::SetBlockedExact(index, true),
+        Message::SetBlockedExact(index, false),
+        Message::DeleteBlockedDirect(vec![index]),
+    ];
+    let selected = if word.exact { 1 } else { 2 };
+    Menu::new(&items, Some(selected), rect, window)
         .build(
             ui,
             &page.theme,

@@ -14,6 +14,7 @@ The macOS and Windows versions are in beta with nearly the same features; keys f
 |---|---|---|---|---|
 | Full pinyin, sentences, abbreviated pinyin, spelling correction | ✓ | ✓ | ✓ | ✓ |
 | 9-key keypad | — | — | — | ✓ |
+| Stroke keypad | — | — | — | ✓ |
 | Double pinyin, fuzzy pinyin | ✓ | ✓ | ✓ | ✓ |
 | Dachen Zhuyin | ✓ | ✓ | ✓ | ✓ |
 | Wubi, Wubi–pinyin mixed input | ✓ | ✓ | ✓ | ✓ |
@@ -49,7 +50,7 @@ The macOS and Windows versions are in beta with nearly the same features; keys f
 | Feature | macOS | Windows | Linux | Android |
 |---|---|---|---|---|
 | Seven built-in themes, light and dark | ✓ | ✓ | — (Fcitx panel) | ✓ |
-| Custom themes | ✓ | ✓ | — | — |
+| Custom and downloaded themes | ✓ | ✓ | — | — |
 | Expanding horizontal layout into rows | ✓ | ✓ | — | — |
 | Paging keys expand horizontal layout | ✓ | ✓ | — | — |
 | Page keys step one row when expanded | ✓ | ✓ | — | — |
@@ -62,6 +63,7 @@ The macOS and Windows versions are in beta with nearly the same features; keys f
 |---|---|---|---|---|
 | Changing paging keys | ✓ | ✓ | ✓ | — |
 | Extra paging keys, highlight keys | ✓ | ✓ | — | — |
+| Custom shortcuts to delete a syllable or cancel composition | ✓ | — | — | — |
 | Full-width/half-width punctuation shortcut | ✓ | ✓ | — | — |
 
 ## AI services

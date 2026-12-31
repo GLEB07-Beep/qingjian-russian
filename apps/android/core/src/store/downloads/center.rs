@@ -80,6 +80,7 @@ impl DownloadCenter {
             status,
             error,
             items,
+            contribute_url: index.contribute_url,
             installed,
             busy,
         }
@@ -137,6 +138,7 @@ impl DownloadCenter {
     fn installed_path(&self, entry: &DictEntry) -> PathBuf {
         match entry.target().install {
             Install::Qjz { dest, .. }
+            | Install::File { dest }
             | Install::Archive {
                 install_dir: dest, ..
             } => self.dir.join(dest),

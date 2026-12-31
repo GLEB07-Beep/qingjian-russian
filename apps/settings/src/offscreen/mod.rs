@@ -2,7 +2,13 @@
 
 #[cfg(test)]
 mod config_keys;
+#[cfg(test)]
+mod dict_pages;
 mod sample;
 pub mod snapshot;
+#[cfg(test)]
+mod theme_pages;
+#[cfg(test)]
+mod update_page;
 #[cfg(test)]
 mod word_pages;

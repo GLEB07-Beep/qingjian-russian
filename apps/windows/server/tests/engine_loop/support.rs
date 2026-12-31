@@ -1,5 +1,7 @@
 //! 各模块共用的零件：造 Router、造按键、拆回话、假的状态条与打分器。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 pub use std::path::PathBuf;
 pub use std::sync::{Arc, Mutex};
 
@@ -12,7 +14,7 @@ pub use qingjian_platform::protocol::{
 pub use qingjian_platform::{
     AppsConfig, DEFAULT_ENGLISH_CANDIDATES_ON_WINDOWS, HighlightKeys, PreeditMode, Scheme,
 };
-pub use qingjian_render::Mode;
+pub use qingjian_render::{Mode, StatusMode};
 pub use qingjian_windows_server::dispatch::{
     CandidateMenu, CandidateMouse, CandidateSink, KeyHintContent, KeyHintView, PanelFrame,
     RenderSettings, StatusEvent, StatusSink, StatusView,
@@ -251,10 +253,9 @@ impl RecordingStatus {
 
 impl StatusSink for RecordingStatus {
     fn show_status(&self, view: StatusView) {
-        let label = match (view.mode.input.as_str(), view.scheme) {
-            ("中", _) if view.zhuyin => "注".to_owned(),
-            ("中", Some(scheme)) => format!("中 · {scheme}"),
-            (input, _) => input.to_owned(),
+        let label = match view.status {
+            StatusMode::Zhuyin => "注".to_owned(),
+            _ => view.mode.input,
         };
         self.0.lock().unwrap().push(Some(label));
     }
@@ -315,13 +316,14 @@ pub fn press_in(router: &mut Router, session: SessionId, event: KeyEvent) {
     let _ = router.handle(ClientMessage::Key { session, event });
 }
 
-/// 记录自绘候选窗收到的帧、输入状态、键位提示与右键菜单。
+/// 记录自绘候选窗收到的帧、输入状态、键位提示、右键菜单，以及菜单是不是弹着。
 #[derive(Clone, Default)]
 pub struct RecordingCandidates(
     pub Arc<Mutex<Vec<Frame>>>,
     pub Arc<Mutex<Vec<Mode>>>,
     pub Arc<Mutex<Vec<Option<KeyHintView>>>>,
     pub Arc<Mutex<Vec<CandidateMenu>>>,
+    pub Arc<AtomicBool>,
 );
 
 impl CandidateSink for RecordingCandidates {
@@ -341,6 +343,11 @@ impl CandidateSink for RecordingCandidates {
 
     fn show_menu(&self, menu: CandidateMenu) {
         self.3.lock().unwrap().push(menu);
+        self.4.store(true, Ordering::Relaxed);
+    }
+
+    fn close_menu(&self) -> bool {
+        self.4.swap(false, Ordering::Relaxed)
     }
 }
 

@@ -85,10 +85,14 @@ data class Settings(
     val shuangpinRawPreedit: Boolean,
     /** 双拼键上印声韵母（缺省开）；关了键面同拼音全键盘。 */
     val shuangpinHints: Boolean,
+    /** 形码方案 id（默认 `wubi86`，也支持用户导入的自定义形码方案）。 */
+    val codeScheme: String,
     /** 五笔与拼音混输（同 PC 五笔、拼音两边都开）。 */
     val wubiMixed: Boolean,
     /** 单用五笔时满码空码后再敲字母，清掉错码从新字母重起（同 PC 的 `[code.wubi86] clear_on_empty`）。 */
     val wubiClearOnEmpty: Boolean,
+    /** 导入或删除自定义方案时更新的时间戳，驱动运行中的键盘重载方案。 */
+    val schemesStamp: Long,
     /** 记剪贴板历史（复制的文字、图片存在本机）。 */
     val recordClipboard: Boolean,
     /** 剪贴板最多存多少条，超了丢最旧的。 */
@@ -118,8 +122,12 @@ data class Settings(
     val toolbar: List<ToolbarTool>,
     /** 实验开关：启用 Rust 全自绘键盘（`qingjian-mobile` + `AndroidBitmap_lockPixels`）。 */
     val rustKeyboard: Boolean,
+    /** 自动检查更新（仅宿主 App 每天最多读一次官网版本索引，输入法服务不查更新）。 */
+    val updateCheck: Boolean,
+    /** 更新渠道：`stable` 正式版 / `beta` 测试版。 */
+    val updateChannel: String,
 ) {
-    enum class Layout { QWERTY, NINE_KEY, FOURTEEN_KEY, ZHUYIN, SHUANGPIN, WUBI }
+    enum class Layout { QWERTY, NINE_KEY, FOURTEEN_KEY, ZHUYIN, SHUANGPIN, WUBI, STROKE }
 
     /**
      * 面板与按键的常用手排布。缺省那套一直不变（肌肉记忆）：
@@ -164,8 +172,10 @@ data class Settings(
         const val KEY_SHUANGPIN = "shuangpin_scheme"
         const val KEY_SHUANGPIN_RAW = "shuangpin_raw_preedit"
         const val KEY_SHUANGPIN_HINTS = "shuangpin_hints"
+        const val KEY_CODE_SCHEME = "code_scheme"
         const val KEY_WUBI_MIXED = "wubi_mixed"
         const val KEY_WUBI_CLEAR_ON_EMPTY = "wubi_clear_on_empty"
+        const val KEY_SCHEMES_STAMP = "schemes_stamp"
         const val KEY_RECORD_CLIPBOARD = "record_clipboard"
         const val KEY_CLIPBOARD_LIMIT = "clipboard_limit"
         const val KEY_CODE_HIGHLIGHT = "code_highlight"
@@ -182,8 +192,10 @@ data class Settings(
         const val KEY_LEARNING_LANGUAGE = "learning_language"
         const val KEY_TRADITIONAL_VARIANT = "traditional_variant"
         const val KEY_LEARNING = "learning"
+        const val KEY_VOCABULARY = "vocabulary"
         const val KEY_HOLD_SELECTIONS = "hold_selections"
         const val KEY_SPELLING_CORRECTION = "spelling_correction"
+        const val KEY_MISREADING_CORRECTION = "misreading_correction"
         const val KEY_ZERO_INITIAL_ABBREVIATION = "zero_initial_abbreviation"
         const val KEY_FOLLOW_UPS = "follow_ups"
         const val KEY_CANDIDATE_DIFF_HIGHLIGHT = "candidate_diff_highlight"
@@ -202,6 +214,8 @@ data class Settings(
         const val KEY_TEXT_SIZE = "text_size"
         const val KEY_TOOLBAR = "toolbar"
         const val KEY_RUST_KEYBOARD = "rust_keyboard"
+        const val KEY_UPDATE_CHECK = "update_check"
+        const val KEY_UPDATE_CHANNEL = "update_channel"
 
         /** 没选过时的主题，同 PC 的缺省主题。 */
         const val DEFAULT_THEME = "qingjian"
@@ -211,6 +225,9 @@ data class Settings(
 
         /** 没选过时的双拼方案，与 PC 设置程序列表的第一个一致。 */
         const val DEFAULT_SHUANGPIN = "xiaohe"
+
+        /** 没选过时的形码方案（内置 86 五笔）。 */
+        const val DEFAULT_CODE_SCHEME = "wubi86"
 
         const val HEIGHT_MIN = 70
         const val HEIGHT_MAX = 150
@@ -224,8 +241,11 @@ data class Settings(
 
         fun load(context: Context): Settings {
             val prefs = preferences(context)
+            val rustKeyboard = prefs.getBoolean(KEY_RUST_KEYBOARD, true)
             return Settings(
+                // 笔画只有新版键盘有：用旧版键盘时当全键盘，存的选择不动
                 layout = Layout.entries.firstOrNull { it.name == prefs.getString(KEY_LAYOUT, null) }
+                    ?.takeUnless { it == Layout.STROKE && !rustKeyboard }
                     ?: Layout.QWERTY,
                 heightPercent = prefs.getInt(KEY_HEIGHT, 100).coerceIn(HEIGHT_MIN, HEIGHT_MAX),
                 fullscreenAdapt = prefs.getBoolean(KEY_FULLSCREEN, true),
@@ -262,8 +282,10 @@ data class Settings(
                 shuangpinScheme = prefs.getString(KEY_SHUANGPIN, null) ?: DEFAULT_SHUANGPIN,
                 shuangpinRawPreedit = prefs.getBoolean(KEY_SHUANGPIN_RAW, false),
                 shuangpinHints = prefs.getBoolean(KEY_SHUANGPIN_HINTS, true),
+                codeScheme = prefs.getString(KEY_CODE_SCHEME, null) ?: DEFAULT_CODE_SCHEME,
                 wubiMixed = prefs.getBoolean(KEY_WUBI_MIXED, false),
                 wubiClearOnEmpty = prefs.getBoolean(KEY_WUBI_CLEAR_ON_EMPTY, false),
+                schemesStamp = prefs.getLong(KEY_SCHEMES_STAMP, 0),
                 recordClipboard = prefs.getBoolean(KEY_RECORD_CLIPBOARD, true),
                 clipboardLimit = prefs.getInt(KEY_CLIPBOARD_LIMIT, SettingChoices.defaultClipboardLimit).coerceAtLeast(1),
                 codeHighlight = prefs.getBoolean(KEY_CODE_HIGHLIGHT, true),
@@ -282,8 +304,10 @@ data class Settings(
                     learningLanguage = learningLanguage(context),
                     traditionalVariant = prefs.getString(KEY_TRADITIONAL_VARIANT, null) ?: SettingChoices.defaultTraditionalVariant,
                     learning = prefs.getBoolean(KEY_LEARNING, true),
+                    vocabulary = prefs.getBoolean(KEY_VOCABULARY, true),
                     holdSelections = prefs.getBoolean(KEY_HOLD_SELECTIONS, true),
                     spellingCorrection = prefs.getBoolean(KEY_SPELLING_CORRECTION, true),
+                    misreadingCorrection = prefs.getBoolean(KEY_MISREADING_CORRECTION, true),
                     zeroInitialAbbreviation = prefs.getBoolean(KEY_ZERO_INITIAL_ABBREVIATION, false),
                     followUps = prefs.getBoolean(KEY_FOLLOW_UPS, true),
                     candidateDiffHighlight = prefs.getBoolean(KEY_CANDIDATE_DIFF_HIGHLIGHT, true),
@@ -304,7 +328,9 @@ data class Settings(
                 appearance = Appearance.of(prefs.getString(KEY_APPEARANCE, null)),
                 textSize = TextSize.of(prefs.getString(KEY_TEXT_SIZE, null)),
                 toolbar = ToolbarTool.parse(prefs.getString(KEY_TOOLBAR, null)),
-                rustKeyboard = prefs.getBoolean(KEY_RUST_KEYBOARD, true),
+                rustKeyboard = rustKeyboard,
+                updateCheck = prefs.getBoolean(KEY_UPDATE_CHECK, true),
+                updateChannel = prefs.getString(KEY_UPDATE_CHANNEL, null) ?: "stable",
             )
         }
     }

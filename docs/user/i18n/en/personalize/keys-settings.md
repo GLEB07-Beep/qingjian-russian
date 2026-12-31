@@ -22,7 +22,8 @@ macOS and Windows also have 额外翻页键 (Extra paging keys): three sets you 
 While typing pinyin, 上屏高亮候选 (Commit the highlighted candidate) is Space by default and 上屏敲的字母 (Commit the letters as typed) is Enter by default; both can be re-recorded with their buttons in the 候选 (Candidates) group:
 
 - Either can be Space or Enter (each optionally with `Shift`), or one symbol key such as `;` `/`; `Ctrl`, `Alt` and `Win` combinations, letters, digits and the apostrophe can't be used.
-- The two can't be the same key, nor a paging key or the auxiliary-code key; recording tells you which one it clashes with. For example, to make Enter commit the candidate, first record 上屏敲的字母 as `Shift + Enter`, then record 上屏高亮候选 as Enter.
+- The two can't share keys, nor clash with a paging key or the auxiliary-code key; recording tells you which one it clashes with. For example, to make Enter commit the candidate, first record 上屏敲的字母 as `Shift + Enter`, then record 上屏高亮候选 as Enter.
+- To bind multiple keys (for example, both Space and Enter committing the highlighted candidate), edit the configuration file directly as an array: `commit_candidate = ["space", "enter"]`, `commit_raw = "shift+enter"` (`commit_raw` also accepts an array).
 - If Space or Enter is moved away and not given to the other item, pressing it while typing pinyin does nothing (no space or line break goes into the app). When you're not typing pinyin they go to the app as usual.
 - In Dachen Zhuyin, Space is the first tone and Enter and `Shift + Enter` keep their own rules; these two settings don't affect it.
 
@@ -40,6 +41,19 @@ When you're not typing, the arrow keys go to the app as usual. This applies in b
 With Ctrl + . 切换全半角标点 (Ctrl + . switches punctuation width) on, `Ctrl + .` (`⌃ + .` on macOS) switches punctuation between full-width and half-width for the current Chinese/English mode, without changing letters or digits and without switching Chinese/English.
 It's off by default so it doesn't take over the app's own shortcut. On macOS, English-mode punctuation is always half-width, so the shortcut doesn't switch there and the key goes to the app.
 To use a different key combination, see [Editing the configuration file](../advanced/config-file.md).
+
+## Delete a syllable or cancel composition (macOS)
+
+In Settings → Shortcuts → Candidates, turn on either shortcut and click its key combination to change it. Both are off by default. If a preset is already in use, record a different combination below the switch. These settings are currently available only on macOS.
+
+Both shortcuts work while composing with pinyin, Wubi, Zhuyin or English candidates. They also work with inline English text, calculations and character queries. When there is no composition, the app receives the keys.
+
+- **Delete syllable** starts with `⌃ + W`. It deletes the same amount of text before the cursor as `⌥ + Backspace`. In Xiaohe double pinyin, pressing it at the end of `tmqi` (天气) leaves `tm` (天). If you have typed only `tmq`, it removes just the final `q`. In a calculation, pressing it at the end of `v12+34` leaves `v12+`.
+- **Cancel composition** starts with `⌃ + U`. It clears all of `tmqi` even when the cursor is between `tm` and `qi`. This also clears selected words and auxiliary codes. Text already committed stays in place.
+
+These shortcuts take priority over jumping by initial. In TextEdit, once the composition is empty, release the keys and press again to trigger the app’s shortcut.
+
+**Use short presses in terminals.** In macOS Terminal and kitty, holding `⌃ + W` after the composition is empty can delete words from the command line. To clear the composition in one step, tap `⌃ + U`.
 
 ## Jump to syllable by initial (macOS, Windows)
 

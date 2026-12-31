@@ -1,6 +1,6 @@
 //! 快捷键页的「恢复默认」。
 
-use qingjian_platform::{KeyCombo, PAGE_KEY_OPTIONS, ShortcutConfig};
+use qingjian_platform::{CommitKey, KeyCombo, PAGE_KEY_OPTIONS, ShortcutConfig};
 
 use super::Settings;
 use crate::support::Feature;
@@ -92,6 +92,10 @@ impl Settings {
         if Feature::SyllableJump.here() {
             self.write("shortcut", "syllable_jump", defaults.syllable_jump);
         }
+        if Feature::CompositionEditing.here() {
+            self.write("shortcut", "delete_syllable", "");
+            self.write("shortcut", "cancel_composition", "");
+        }
         if Feature::PickChar.here() {
             self.write("shortcut", "pick_char", "");
         }
@@ -99,9 +103,9 @@ impl Settings {
             self.write(
                 "shortcut",
                 "commit_candidate",
-                defaults.commit_candidate.key_string(),
+                CommitKey::SPACE.key_string(),
             );
-            self.write("shortcut", "commit_raw", defaults.commit_raw.key_string());
+            self.write("shortcut", "commit_raw", CommitKey::ENTER.key_string());
         }
         self.write("shortcut", "select_second", "");
         self.write("shortcut", "select_third", "");

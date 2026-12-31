@@ -21,7 +21,7 @@ extension QingjianKeyboardView {
     }
 
     private func currentMetrics() -> QjMetrics {
-        let kbHeight = max(1.0, bounds.height - surfaceTopOffsetPt)
+        let kbHeight = max(1.0, effectiveSurfaceHeightPt)
         return QjMetrics(
             width_pt: Float(bounds.width),
             height_pt: Float(kbHeight),
@@ -75,11 +75,14 @@ extension QingjianKeyboardView {
                 SharedStore.shuangpinHints ? 1 : 0
             )
         }
-        _ = qj_mobile_set_wubi(
-            handle,
-            SharedStore.wubiMixed ? 1 : 0,
-            SharedStore.wubiClearOnEmpty ? 1 : 0
-        )
+        SharedStore.codeScheme.withCString { cStr in
+            _ = qj_mobile_set_code_scheme(
+                handle,
+                cStr,
+                SharedStore.wubiMixed ? 1 : 0,
+                SharedStore.wubiClearOnEmpty ? 1 : 0
+            )
+        }
         qj_mobile_set_english_candidates(handle, SharedStore.englishCandidates ? 1 : 0)
         qj_mobile_set_text_scales(handle, SharedStore.textScale, SharedStore.keyTextScale)
         qj_mobile_set_clipboard_limit(handle, UInt32(SharedStore.clipboardLimit))
@@ -253,7 +256,7 @@ extension QingjianKeyboardView {
     }
 
     private func metricsKey() -> (Int, Int, Int, Bool, Int, Int) {
-        let kbHeight = max(0.0, bounds.height - surfaceTopOffsetPt)
+        let kbHeight = max(0.0, effectiveSurfaceHeightPt)
         return (
             Int(bounds.width.rounded()),
             Int(kbHeight.rounded()),
@@ -274,6 +277,9 @@ extension QingjianKeyboardView {
         }
         if sizeChanged {
             lastMetricsKey = key
+            if bounds.width > 10, effectiveSurfaceHeightPt > 10 {
+                layoutSurfaceLayer()
+            }
             clearSurfaceLayer()
             qj_mobile_resize(h, currentMetrics())
         }

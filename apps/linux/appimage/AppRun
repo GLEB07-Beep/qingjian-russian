@@ -16,6 +16,11 @@ inputmethod="$data_home/fcitx5/inputmethod/qingjian.conf"
 desktop="$data_home/applications/qingjian-settings.desktop"
 autostart="$config_home/autostart/qingjian-server.desktop"
 marker='# 青简 AppImage 写入，AppImage 的 uninstall 会删掉'
+extension_uuid='qingjian@qingjian.local'
+extension="$data_home/gnome-shell/extensions/$extension_uuid"
+system_extension="/usr/share/gnome-shell/extensions/$extension_uuid"
+extension_source="$usr/share/qingjian/gnome-extension"
+extension_enabled_by_appimage="$state/gnome-extension-enabled"
 min_fcitx5=5.1.8
 
 say() { printf '%s\n' "$*"; }
@@ -80,8 +85,17 @@ fcitx5_version() {
   fcitx5 --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
 }
 
+extension_matches() {
+  [ -f "$extension_source/metadata.json" ] || return 1
+  [ -f "$extension/.qingjian-appimage" ] || return 1
+  for source_file in "$extension_source"/*.js "$extension_source/metadata.json"; do
+    cmp -s "$source_file" "$extension/${source_file##*/}" || return 1
+  done
+}
+
 installed_here() {
-  [ -n "$self" ] && [ -f "$autostart" ] && grep -qF "$(desktop_quote "$self")" "$autostart" && cmp -s "$usr/lib/fcitx5/qingjian.so" "$plugin"
+  [ -n "$self" ] && [ -f "$autostart" ] && grep -qF "$(desktop_quote "$self")" "$autostart" &&
+    cmp -s "$usr/lib/fcitx5/qingjian.so" "$plugin" && extension_matches
 }
 
 install_integration() {
@@ -101,6 +115,11 @@ install_integration() {
   for file in "$addon" "$inputmethod" "$desktop" "$autostart"; do
     ours "$file" || die "$file 已经存在，是别的装法装的青简。先卸载那一份（源码安装用 apps/linux/scripts/uninstall.sh，发行包用包管理器）。"
   done
+  # 系统目录里的扩展归 deb / rpm 管，这里只提示，不去动包管理器的文件
+  [ ! -e "$system_extension" ] || die '系统里已经有发行包（deb / rpm）装的青简。先用包管理器卸载它，再运行一次。'
+  if [ -e "$extension" ] && [ ! -f "$extension/.qingjian-appimage" ]; then
+    die "$extension 已存在且不是 AppImage 安装的扩展。先卸载或移走这份扩展。"
+  fi
   mkdir -p "$state" "${addon%/*}" "${inputmethod%/*}" "${desktop%/*}" "${autostart%/*}"
   cp "$usr/lib/fcitx5/qingjian.so" "$plugin.tmp" && mv -f "$plugin.tmp" "$plugin"
   { say "$marker"; sed "s|^Library=.*|Library=${plugin%.so}|" "$usr/share/fcitx5/addon/qingjian.conf"; } > "$addon"
@@ -133,6 +152,15 @@ EOF
   previous=$(cat "$record" 2>/dev/null || true)
   : > "$record"
   for file in "$plugin" "$addon" "$inputmethod" "$desktop" "$autostart"; do say "$file" >> "$record"; done
+  if [ -f "$extension_source/metadata.json" ]; then
+    rm -rf "$extension"
+    mkdir -p "$extension"
+    cp "$extension_source/"*.js "$extension_source/metadata.json" "$extension/"
+    say "$marker" > "$extension/.qingjian-appimage"
+    for file in "$extension/"*.js "$extension/metadata.json" "$extension/.qingjian-appimage"; do
+      say "$file" >> "$record"
+    done
+  fi
   # 图标：同名的已经在、又不是上次自己装的（别的装法装过）就不动，只记自己装的
   for icon in "$usr"/share/icons/hicolor/*/apps/*.png; do
     target="$data_home/icons/hicolor/${icon#"$usr"/share/icons/hicolor/}"
@@ -143,13 +171,29 @@ EOF
     cp "$icon" "$target"
     say "$target" >> "$record"
   done
+  if [ -f "$extension/.qingjian-appimage" ] && command -v gnome-extensions >/dev/null 2>&1 &&
+     echo "${XDG_CURRENT_DESKTOP:-}" | grep -qi gnome; then
+    if ! gnome-extensions list --enabled | grep -qxF "$extension_uuid"; then
+      if gnome-extensions enable "$extension_uuid"; then
+        : > "$extension_enabled_by_appimage"
+      else
+        say 'GNOME 扩展已安装但当前会话未能启用；请在扩展程序中启用青简候选窗口，然后重新登录。'
+      fi
+    fi
+  fi
   start_server
   say "已装好：Fcitx5 插件、登录自启与「青简设置」菜单项都指向 $self（挪动这个文件后要再运行一次 install）。"
   say '青简输入服务已经启动。重启 Fcitx5（fcitx5 -r），在 Fcitx5 配置工具里取消「仅显示当前语言」后添加「青简」。'
+  if echo "${XDG_CURRENT_DESKTOP:-}" | grep -qi gnome; then
+    say '用 GNOME 的话，注销并重新登录一次，候选窗扩展才会加载。'
+  fi
 }
 
 uninstall_integration() {
   stop_servers
+  if [ -f "$extension_enabled_by_appimage" ] && command -v gnome-extensions >/dev/null 2>&1; then
+    gnome-extensions disable "$extension_uuid" >/dev/null 2>&1 || true
+  fi
   if [ -f "$record" ]; then
     while IFS= read -r file; do
       case "$file" in *.desktop|*.conf) ours "$file" || continue ;; esac

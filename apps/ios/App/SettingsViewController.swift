@@ -281,11 +281,13 @@ final class SettingsViewController: UITableViewController {
                 .toggle(title: "英文模式显示候选", get: { SharedStore.englishCandidates }, set: { SharedStore.englishCandidates = $0 }),
                 .toggle(title: "中文候选优先于英文", get: { SharedStore.chineseFirst }, set: { SharedStore.chineseFirst = $0 }),
                 .toggle(title: "拼写纠错", get: { SharedStore.spellingCorrection }, set: { SharedStore.spellingCorrection = $0 }),
+                .toggle(title: "常见错音容错", get: { SharedStore.misreadingCorrection }, set: { SharedStore.misreadingCorrection = $0 }),
                 .toggle(title: "零声母简写", get: { SharedStore.zeroInitialAbbreviation }, set: { SharedStore.zeroInitialAbbreviation = $0 }),
                 .toggle(title: "分次选词先留在组句", get: { SharedStore.holdSelections }, set: { SharedStore.holdSelections = $0 }),
                 .toggle(title: "中文上屏后下一词联想", get: { SharedStore.followUps }, set: { SharedStore.followUps = $0 }),
                 .toggle(title: "长候选差异字高亮", get: { SharedStore.candidateDiffHighlight }, set: { SharedStore.candidateDiffHighlight = $0 }),
                 .toggle(title: "学习个人输入习惯", get: { SharedStore.learning }, set: { SharedStore.learning = $0 }),
+                .toggle(title: "记录生词本", get: { SharedStore.vocabulary }, set: { SharedStore.vocabulary = $0 }),
                 .picker(
                     title: "候选 Emoji 数量",
                     detail: { SharedStore.emojiCount == 0 ? "关闭" : "\(SharedStore.emojiCount) 个" },

@@ -9,7 +9,7 @@ use bamboo_slip::{
 };
 
 use qingjian_download::Item;
-use qingjian_download::dicts::is_safe_link;
+use qingjian_download::is_safe_link;
 
 use super::gloss::GlossColumn;
 use super::{SIZES, Settings};
@@ -17,7 +17,7 @@ use super::{SIZES, Settings};
 use crate::i18n::tr;
 use crate::jobs::download::{describe, notify};
 use crate::library::{self, Library};
-use crate::message::{Message, Popup, SizeKind};
+use crate::message::{Message, Popup, TextKind};
 use crate::system::action::{self, Action};
 use crate::system::fonts;
 use crate::view;
@@ -61,6 +61,10 @@ impl App for Settings {
                 | Message::ExportChineseGloss
         ) {
             self.notice = None;
+        }
+        // 「撤销」只跟着刚换主题的那句话，做了别的就作废；主题自己的消息由 theme_message 收
+        if !matches!(message, Message::Theme(_)) {
+            self.gallery.undo = None;
         }
         // 几选一的下拉菜单点了一项发的是那一项自己的消息，这里统一收起
         if matches!(self.menu, Some(Popup::Choice(_))) && !matches!(message, Message::OpenMenu(_)) {
@@ -171,6 +175,10 @@ impl App for Settings {
                 self.menu = None;
                 self.delete_blocked(&indices);
             }
+            Message::SetBlockedExact(index, exact) => {
+                self.menu = None;
+                self.set_blocked_exact(index, exact);
+            }
             Message::ConfirmDeleteBlocked => self.confirm_delete_blocked(),
             Message::CancelDeleteBlocked => self.blocked_delete_confirm = None,
             Message::ImportBlocked => {
@@ -219,6 +227,7 @@ impl App for Settings {
                 _ => {}
             },
             Message::ImportTheme => self.import_theme(),
+            Message::Theme(message) => self.theme_message(message),
             Message::ImportConfig => self.import_config(),
             Message::ExportConfig => self.export_config(),
             Message::Import(kind) => {
@@ -292,6 +301,24 @@ impl App for Settings {
                             .err()
                             .unwrap_or_else(|| tr("about.checking").to_owned()),
                     ));
+                }
+            }
+            Message::DownloadUpdate => {
+                if let Some(package) = self
+                    .update
+                    .available(&self.config.update)
+                    .and_then(|found| found.package)
+                {
+                    self.update_package.start(package, self.waker.clone());
+                }
+            }
+            Message::CancelUpdate => self.update_package.cancel(),
+            Message::InstallUpdate => {
+                if let Some(found) = self.update.available(&self.config.update)
+                    && let Some(package) = found.package
+                {
+                    self.update_package
+                        .install(&found.version, package, self.waker.clone());
                 }
             }
             Message::DownloadModel(id) => {
@@ -399,12 +426,12 @@ impl App for Settings {
                     self.write(&format!("code.{id}"), key, value);
                 }
             }
-            Message::SetThemeFont(font) => {
+            Message::SetThemeFont(slot, font) => {
                 self.menu = None;
-                self.set_theme_font(font);
+                self.set_theme_font(slot, font);
             }
             Message::OpenMenu(popup) => {
-                if popup == Popup::Font && self.fonts.is_none() {
+                if matches!(popup, Popup::Font(_)) && self.fonts.is_none() {
                     self.fonts = Some(fonts::families());
                 }
                 self.menu = Some(popup);
@@ -413,19 +440,26 @@ impl App for Settings {
             Message::Size(kind, delta) => {
                 let value = (self.size(kind) + delta as f32).clamp(*SIZES.start(), *SIZES.end());
                 let key = match kind {
-                    SizeKind::Candidate => "candidate_font_size",
-                    SizeKind::Annotation => "annotation_font_size",
+                    TextKind::Candidate => "candidate_font_size",
+                    TextKind::Annotation => "annotation_font_size",
                 };
                 self.write("general", key, f64::from(value));
             }
-            Message::Weight(delta) => {
-                let value = (i32::from(self.weight()) + delta * 100).clamp(100, 900);
-                self.write("general", "candidate_font_weight", i64::from(value));
+            Message::Weight(kind, delta) => {
+                let value = (i32::from(self.weight(kind)) + delta * 100).clamp(100, 900);
+                let key = match kind {
+                    TextKind::Candidate => "candidate_font_weight",
+                    TextKind::Annotation => "annotation_font_weight",
+                };
+                self.write("general", key, i64::from(value));
             }
-            Message::ResetSizes => {
-                self.write("general", "candidate_font_size", 0.0);
-                self.write("general", "annotation_font_size", 0.0);
-                self.write("general", "candidate_font_weight", 0_i64);
+            Message::ResetSizes(kind) => {
+                let (size, weight) = match kind {
+                    TextKind::Candidate => ("candidate_font_size", "candidate_font_weight"),
+                    TextKind::Annotation => ("annotation_font_size", "annotation_font_weight"),
+                };
+                self.write("general", size, 0.0);
+                self.write("general", weight, 0_i64);
             }
             Message::Run(action) => {
                 // 清空要点两下：第一下只是把按钮换成确认
@@ -497,7 +531,7 @@ impl App for Settings {
 
     fn setup(&mut self, text: &mut TextPainter) {
         let mut table = FamilyTable::new(FamilyList::system());
-        self.serif = table.intern(&FamilyList(vec![
+        self.serif = table.intern(FamilyList(vec![
             "Songti SC".to_owned(),
             "SimSun".to_owned(),
             "Noto Serif CJK SC".to_owned(),
@@ -505,11 +539,13 @@ impl App for Settings {
         text.use_families(&Arc::new(table));
     }
 
-    /// 窗口起来、拿到叫醒的句柄时取一次词库与模型清单：进「词库」「实验功能」页时多半已经取好了。
+    /// 窗口起来、拿到叫醒的句柄时取一次词库、模型与主题清单：进「词库」「实验功能」页时多半已经取好了。
     /// 有上次缓存的清单就先按它补下升级前开着的词库。
     fn set_waker(&mut self, waker: Waker) {
         self.dict_index.start(notify(Some(waker.clone())));
         self.model_index.start(notify(Some(waker.clone())));
+        self.gallery.index.start(notify(Some(waker.clone())));
+        self.gallery.images.borrow_mut().set_waker(waker.clone());
         self.waker = Some(waker);
         if let Some(path) = self.learning_path.clone() {
             self.habits_job.start(path);
@@ -556,6 +592,7 @@ impl App for Settings {
                 self.restore.done(&id);
                 self.restore_next();
             }
+            Some(Item::Theme(id)) => self.theme_downloaded(&id),
             None => {
                 if let Some(id) = self.paused_for_update.as_ref() {
                     let item = Item::Model(id.clone());
@@ -582,7 +619,14 @@ impl App for Settings {
             changed = true;
             self.restore_next();
         }
+        if self.gallery.index.take_finished() {
+            changed = true;
+            self.theme_index_fetched();
+        }
+        // 取图线程每取到一张叫醒一次
+        changed |= self.page == crate::page_id::PageId::MoreThemes || self.gallery.detail.is_some();
         changed |= self.model_index.take_finished();
+        changed |= self.update_package.poll();
         if let Some(text) = self.update.finish(&self.config.update) {
             self.notice = Some(("update", text));
             changed = true;

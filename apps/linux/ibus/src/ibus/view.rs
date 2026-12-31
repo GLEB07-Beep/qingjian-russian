@@ -69,7 +69,17 @@ fn candidate_labels(frame: &Frame) -> Vec<String> {
         .items
         .iter()
         .map(|candidate| {
-            let mut label = candidate.text.clone();
+            let mut label = candidate.display_text().into_owned();
+            if frame.aux_code_show
+                && let Some(code) = candidate
+                    .aux_code
+                    .as_deref()
+                    .filter(|code| !code.is_empty())
+            {
+                label.push('[');
+                label.push_str(code);
+                label.push(']');
+            }
             if let Some(reading) = &candidate.reading {
                 label.push_str("  ");
                 label.push_str(reading);
@@ -138,6 +148,7 @@ mod tests {
             translation: None,
             comment: None,
             aux_code: None,
+            misreading: Vec::new(),
         }
     }
 
@@ -225,5 +236,31 @@ mod tests {
         };
         let view = View::from_frame(&frame);
         assert!(matches!(view.preedit[0].style, Style::Corrected));
+    }
+
+    #[test]
+    fn misreading_marks_appear_inline_in_ibus_label() {
+        let mut c = candidate("藤蔓");
+        c.misreading = vec![qingjian_core::CharReading {
+            index: 1,
+            reading: "wàn".to_owned(),
+        }];
+        let view = View::from_frame(&frame_with(vec![c]));
+        assert_eq!(view.candidates, vec!["藤蔓(wàn)"]);
+    }
+
+    #[test]
+    fn code_hint_follows_frame_aux_code_show() {
+        let mut c = candidate("中国");
+        c.aux_code = Some("khlg".to_owned());
+        let hidden = View::from_frame(&frame_with(vec![c.clone()]));
+        assert_eq!(hidden.candidates, vec!["中国"]);
+
+        let frame = Frame {
+            aux_code_show: true,
+            ..frame_with(vec![c])
+        };
+        let shown = View::from_frame(&frame);
+        assert_eq!(shown.candidates, vec!["中国[khlg]"]);
     }
 }

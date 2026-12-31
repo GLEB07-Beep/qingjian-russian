@@ -63,15 +63,25 @@
     <string name="layout_shuangpin">双拼</string>
     <string name="layout_nine_note">九宫格左边一列点一下可以定下拼音；英文都用全键盘</string>
     <string name="layout_fourteen_note">相邻两个字母并成一个键；英文都用全键盘</string>
+    <string name="layout_stroke_note">一 丨 丿 丶 乛 五种笔画，支持通配与分隔连打，左列组字时出高频部首；英文都用全键盘</string>
     <string name="shuangpin_scheme">双拼方案</string>
     <string name="shuangpin_raw_title">输入时显示按键</string>
     <string name="shuangpin_raw_note">输入框里显示敲的字母（ljse），关掉显示全拼（lan\'se）</string>
     <string name="shuangpin_hints_title">键上显示声韵母</string>
     <string name="shuangpin_hints_note">关掉键面和拼音全键盘一样</string>
-    <string name="wubi_mixed_title">五笔拼音混输</string>
-    <string name="wubi_mixed_note">五笔里也能直接打拼音，打全码的字词排在前面</string>
+    <string name="code_scheme">形码方案</string>
+    <string name="wubi_mixed_title">形码拼音混输</string>
+    <string name="wubi_mixed_note">形码里也能直接打拼音，打全码的字词排在前面</string>
     <string name="wubi_clear_on_empty_title">空码续输自动清码</string>
-    <string name="wubi_clear_on_empty_note">单用五笔敲满 4 码没有候选时，再敲字母就清掉错码重起</string>
+    <string name="wubi_clear_on_empty_note">单用形码敲满码没有候选时，再敲字母就清掉错码重起</string>
+    <string name="scheme_import_shuangpin">导入自定义双拼方案</string>
+    <string name="scheme_import_code">导入自定义形码方案</string>
+    <string name="scheme_importing">导入中…</string>
+    <string name="scheme_import_shuangpin_note">选择 scheme.toml 文件或包含它的 .zip 压缩包</string>
+    <string name="scheme_import_code_note">选择包含 scheme.toml 和码表（.tsv / .qj）的 .zip 压缩包</string>
+    <string name="scheme_delete">删除</string>
+    <string name="scheme_delete_confirm">删除「%1$s」？</string>
+    <string name="scheme_delete_note">删除后如正使用该方案，将切回默认方案。</string>
     <string name="section_clipboard">剪贴板</string>
     <string name="page_clipboard_sync">局域网同步</string>
     <string name="sync_enabled_title">局域网同步</string>
@@ -194,6 +204,8 @@
     <string name="imported_note">导入可以一次选好几个文件；下载的词库也列在这里，同样能开关、删除</string>
     <string name="section_download_dicts">可下载的词库</string>
     <string name="section_download_glossaries">可下载的释义表</string>
+    <string name="dictionary_contribute">贡献词条</string>
+    <string name="dictionary_contribute_note">在官网提交词库里没有的词</string>
     <string name="download_glossaries_note">学习语言要有对应的释义表，候选旁才有译词</string>
     <string name="download_what_dicts">词库</string>
     <string name="download_what_glossaries">释义表</string>
@@ -262,6 +274,8 @@
     <string name="space_cursor_title">空格滑动移动光标</string>
     <string name="space_cursor_note">按住空格左右滑，按滑过的距离逐字移动光标；打拼音时不响应</string>
     <string name="spelling_correction_title">拼写纠错</string>
+    <string name="misreading_correction_title">常见错音容错</string>
+    <string name="misreading_correction_note">按常见误读打字时给出目标词并在错字后标出正确读音，如 tengman → 藤蔓(wàn)</string>
     <string name="zero_initial_abbreviation_title">零声母简写</string>
     <string name="zero_initial_abbreviation_note">全拼下用 a / e / o 代表零声母音节，如 aquan → 安全；可能与全拼重码</string>
     <string name="follow_ups_title">上屏后联想</string>
@@ -305,6 +319,8 @@
 
     <string name="tab_vocabulary">生词本</string>
 
+    <string name="vocabulary_record_title">记录生词本</string>
+    <string name="vocabulary_record_note">把见过的译词和例句记在这台手机上；关掉后译词仍随候选显示</string>
     <string name="vocabulary_intro">打字时候选旁见过的译词都记在这里</string>
     <string name="vocabulary_off">学习语言选了「不显示」，没有在记生词
 点右上角的语言重新选</string>
@@ -370,8 +386,26 @@
     <string name="clear_failed">清空失败</string>
 
     <string name="about_version">版本 %1$s · 预览版</string>
+    <string name="section_update">更新</string>
+    <string name="about_auto_check">自动检查更新</string>
+    <string name="about_auto_check_note">打开青简 App 时查，每天最多一次；有新版本时提示，不自动下载</string>
+    <string name="about_channel">更新渠道</string>
+    <string name="about_channel_note">选测试版时也提示 beta / rc 预览版本</string>
+    <string name="update_channel_stable">正式版</string>
+    <string name="update_channel_beta">测试版</string>
+    <string name="about_check_update">检查更新</string>
+    <string name="about_checking">正在检查…</string>
+    <string name="about_new_version">发现新版本 %1$s</string>
+    <string name="about_download">前往下载</string>
+    <string name="about_mirror_download">备用下载 · %1$s</string>
+    <string name="about_open">打开</string>
+    <string name="about_update_latest">已是最新版本</string>
+    <string name="about_update_failed">检查失败，请稍后重试</string>
+    <string name="about_update_dev">本地开发版，不检查更新</string>
+    <string name="about_update_dev_short">开发版</string>
+    <string name="home_update_badge">有新版 %1$s</string>
     <string name="about_local_title">全部在本机</string>
-    <string name="about_local_note">打字、词库、学习数据和统计都只在这台手机上；只有填了云端大模型或语音识别，才会把要翻译的文字或录音发给那家服务</string>
+    <string name="about_local_note">打字、词库、学习数据和统计都只在这台手机上；检查更新只向官网读版本列表，不带任何标识；只有填了云端大模型或语音识别，才会把要翻译的文字或录音发给那家服务</string>
     <string name="about_license_title">开源许可</string>
     <string name="about_license_note">GPL-3.0-or-later</string>
 
@@ -389,6 +423,7 @@
     <string name="layout_fourteen_short">14 键</string>
     <string name="layout_wubi_short">五笔</string>
     <string name="layout_zhuyin_short">注音</string>
+    <string name="layout_stroke_short">笔画</string>
     <string name="layout_english_note">英文都用全键盘。</string>
     <string name="setup_pick_step">切换成青简</string>
     <string name="stats_today_unit">字 · 英文 %1$d 词</string>

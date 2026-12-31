@@ -2,6 +2,8 @@
 
 mod auto_phrase;
 mod model;
+// 用命名管道卡住读取，只有 Unix 有
+#[cfg(unix)]
 mod nonblocking;
 mod schemes;
 
@@ -168,6 +170,7 @@ fn cloud_disable_clears_suspended_candidates_and_translation_review() {
         translation: None,
         aux_code: None,
         comment: None,
+        misreading: Vec::new(),
     };
     let composed = || {
         let mut layout = CandidateLayout::new(vec![local.clone()], 5, 1);

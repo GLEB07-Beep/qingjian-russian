@@ -1,6 +1,6 @@
 //! 学习与统计的挂钩：释义兜底回填、词汇曝光、输入统计、输入日志、删候选、定时落盘。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::input_log::{CommitEntry, InputLogEntry, InputLogger, InputSource, LOGGED_CANDIDATES};
 use super::statistics::Usage;
@@ -16,6 +16,9 @@ mod muted;
 pub use forgotten::Forgotten;
 pub use learner::{Learner, NoLearner, SkippedDelta};
 pub(super) use muted::MutedLearner;
+
+/// 激活期间多久落一次盘：进程被杀时最多丢这么久；没有新数据时落盘是空操作。
+const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
 impl Engine {
     /// 取回释义兜底写好的释义，记进译者（个人释义表）；返回学了几条。壳定时调，不阻塞。
@@ -33,7 +36,7 @@ impl Engine {
             }
         }
         for encounter in self.gloss_filler.poll_translations() {
-            if encounter.language == self.translator.language() {
+            if self.recording_vocabulary() && encounter.language == self.translator.language() {
                 self.vocabulary.record_encounter(&encounter);
             }
         }
@@ -42,7 +45,7 @@ impl Engine {
 
     /// 上屏了带译词的中文：记一次相遇，说法取直接打出的那条（没有就第一条）。单字不记，满屏的 的 了 是 没有复习价值。
     pub(super) fn record_encounter(&mut self, text: &str, translation: &Translation, sense: usize) {
-        if self.private || !worth_encounter(text) {
+        if !self.recording_vocabulary() || !worth_encounter(text) {
             return;
         }
         let senses = translation.senses();
@@ -60,7 +63,7 @@ impl Engine {
     /// 上屏了一段没有现成译词的中文（整句、云端整句、分几次上屏拼成的一句）：释义兜底开着时交给它整段翻译，翻好了进相遇。
     pub(super) fn translate_for_encounter(&mut self, text: &str) {
         let language = self.translator.language();
-        if self.private
+        if !self.recording_vocabulary()
             || language == Language::Chinese
             || !self.gloss_filler.is_enabled()
             || !worth_encounter(text)
@@ -97,8 +100,8 @@ impl Engine {
 
     /// 上屏了：当前页上的译词都算看到过一轮。
     pub(super) fn record_exposures(&mut self) {
-        if self.private {
-            // 私密输入中的候选页不能污染词汇记录；同时丢掉暂存页，避免之后恢复普通输入时补记。
+        if !self.recording_vocabulary() {
+            // 私密输入或关掉生词本期间不能污染词汇记录；同时丢掉暂存页，避免之后恢复时补记。
             self.displayed.clear();
             return;
         }
@@ -107,10 +110,11 @@ impl Engine {
         }
     }
 
-    /// 上屏文字进本会话历史，也接到等着当例句的那句话后面。私密输入中的文字不进例句。
+    /// 上屏文字进本会话历史，也接到等着当例句的那句话后面。私密输入或关掉生词本时不进例句。
     pub(super) fn note_text(&mut self, text: &str) {
         self.history.record(text);
-        if self.private {
+        if !self.recording_vocabulary() {
+            self.examples.clear();
             return;
         }
         let vocabulary = &mut self.vocabulary;
@@ -126,6 +130,10 @@ impl Engine {
 
     /// 上文断开：手上那句话就算写完了。
     pub(super) fn finish_examples(&mut self) {
+        if !self.recording_vocabulary() {
+            self.examples.clear();
+            return;
+        }
         let vocabulary = &mut self.vocabulary;
         let finished = self.examples.break_off(|language, word, source, example| {
             vocabulary.record_example(language, word, source, example);
@@ -135,11 +143,12 @@ impl Engine {
         }
     }
 
-    /// 按词汇记录给译词标生词与考级等级：看到的轮次不到 [`FRESH_UNTIL`] 的算生词。
+    /// 按词汇记录给译词标生词与考级等级：看到的轮次不到 [`FRESH_UNTIL`] 的算生词；关掉生词本时不标生词。
     pub(super) fn mark_fresh(&self, translation: &mut Translation) {
         let language = translation.language;
         for sense in translation.senses_mut() {
-            sense.fresh = self.vocabulary.exposures(language, &sense.text) < FRESH_UNTIL;
+            sense.fresh = self.vocabulary_enabled
+                && self.vocabulary.exposures(language, &sense.text) < FRESH_UNTIL;
             sense.level = self.vocabulary.level(language, &sense.text);
         }
     }
@@ -251,7 +260,7 @@ impl Engine {
 
     /// 用户要求删掉一个候选（修饰键 + 数字）：中文词、云端词与整句交给 Learner 删用户词、清学习（整句选过会记进
     /// 选择记录、合成用户词），不超过 6 字的短整句再清掉它内部相邻两词的转移；
-    /// 英文词删个人英文词；快捷候选、emoji 没什么可删。删完缓存作废，它也不再当下一个词的上文。
+    /// 英文词连同个人英文词一起删；快捷候选、emoji 没什么可删。删完缓存作废，它也不再当下一个词的上文。
     pub fn forget(&mut self, candidate: &Candidate) -> Forgotten {
         // 繁体输出开着时删的是简体那条：用户词与学习记录里存的都是简体
         let restored = self
@@ -281,11 +290,12 @@ impl Engine {
                 f.cloud_blocked = true;
                 f
             }
-            CandidateKind::English => Forgotten {
-                user_word: self.learner.forget_english(&candidate.text),
-                learning: false,
-                cloud_blocked: false,
-            },
+            // 选英文词时词频与选择记录也记在它名下，和个人英文词一起清
+            CandidateKind::English => {
+                let mut f = self.learner.forget(&candidate.text);
+                f.user_word |= self.learner.forget_english(&candidate.text);
+                f
+            }
             CandidateKind::Shortcut
             | CandidateKind::Custom(_)
             | CandidateKind::Emoji
@@ -328,13 +338,56 @@ impl Engine {
         }
     }
 
+    /// 删这个候选（[`Self::forget`]）会不会真删掉东西：学过、记过，或短整句里相邻两词的搭配记过。
+    pub fn can_forget(&self, candidate: &Candidate) -> bool {
+        if self.has_learning_record(candidate) {
+            return true;
+        }
+        let Some(ngram) = self.learner.user_ngram() else {
+            return false;
+        };
+        let text = self.stored_text(candidate);
+        if candidate.kind.forgettable() && ngram.mentions(&text) {
+            return true;
+        }
+        if text.chars().count() > SENTENCE_WORD_MAX_CHARS {
+            return false;
+        }
+        let stored = Candidate {
+            text,
+            ..candidate.clone()
+        };
+        self.sentence_words(&stored).is_some_and(|words| {
+            words
+                .windows(2)
+                .any(|pair| ngram.pair(Some(&pair[0].text), &pair[1].text) > 0)
+        })
+    }
+
     /// 把学习数据与输入日志落盘。壳在停用输入法时调，激活期间也可以定时调（进程被杀时少丢）：
     /// 落盘不改学习状态，所以不像 [`Self::learner_mut`] 那样作废格子缓存。
     pub fn flush_learning(&mut self) {
+        self.last_flush = Instant::now();
         self.learner.flush();
         self.logger.flush();
         self.meter.flush();
         self.vocabulary.flush();
+        self.translator.flush();
+    }
+
+    /// 离上次落盘满一分钟就再落一次；壳在自己的定时节拍里调。
+    pub fn flush_learning_when_due(&mut self) {
+        if self.last_flush.elapsed() >= FLUSH_INTERVAL {
+            self.flush_learning();
+        }
+    }
+
+    /// 退出前落盘，等后台写盘写完才返回。
+    pub fn finish_learning(&mut self) {
+        self.learner.finish();
+        self.logger.flush();
+        self.meter.flush();
+        self.vocabulary.finish();
         self.translator.flush();
     }
 

@@ -3,6 +3,7 @@
 
 mod archive;
 mod error;
+pub mod gallery;
 mod staging;
 
 #[cfg(test)]
@@ -61,7 +62,7 @@ impl Settings {
         match import_theme_archive(&source, &themes_dir) {
             Ok(imported) => {
                 tracing::info!(id = imported.id, "theme imported");
-                self.themes = ThemeLibrary::load(Some(&themes_dir));
+                self.reload_themes();
                 self.previews.borrow_mut().clear_theme(&imported.id);
                 self.migrate_legacy_font();
                 self.write("general", "theme", imported.id.clone());
@@ -112,6 +113,9 @@ fn import_theme_archive(archive: &Path, themes_dir: &Path) -> Result<ImportedThe
     }
     let theme = Theme::from_dir(staging.path(), false)
         .map_err(|error| ImportError::ThemeJson(error.to_string()))?;
+    if let Some(problem) = theme.invalid_conditions().into_iter().next() {
+        return Err(ImportError::ThemeJson(problem));
+    }
     if ThemeLibrary::validate_user_id(theme.id()).is_err() {
         return Err(ImportError::Id(theme.id().to_owned()));
     }

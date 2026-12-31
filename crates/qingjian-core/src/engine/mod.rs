@@ -13,10 +13,12 @@ mod choice;
 mod code_keys;
 mod commit;
 mod composing;
+mod constants;
 mod contacts;
 mod correcting;
 mod decoded;
 mod dictionaries;
+mod digit_context;
 mod extras;
 mod follow_up;
 mod gloss;
@@ -26,6 +28,7 @@ mod key_hint;
 mod keys;
 mod learning;
 mod marked;
+mod misreadings;
 mod mode_keys;
 mod pairing;
 mod panel;
@@ -56,6 +59,21 @@ pub use aux_code::{AuxCodeMode, is_valid_aux_code_key};
 pub use backspace::Backspace;
 pub use choice::{CharTable, ChoiceModel, ChoiceProfile, ChoiceScore, ChoiceTier};
 pub use commit::{LastCommit, Transition};
+use constants::{
+    ABBREVIATION_CHOICE_PREFIX, ALTERNATE_MIN_SYLLABLES, AUTO_WORD_MAX_CHARS, AUTO_WORD_THRESHOLD,
+    AUTO_WORD_THRESHOLD_SAME_BUFFER, BUFFER_PHRASE_MAX_CHARS, CHOICE_SENTENCE_CANDIDATES,
+    EMOJI_TOTAL, ENGLISH_COMPLETIONS, ENGLISH_MODE_CANDIDATES, ENGLISH_SWITCH_PENALTY,
+    ENGLISH_ZIPF_FLOOR, GENERATED_LEAD_MIN_SYLLABLES, MAX_CANDIDATES, MAX_ENGLISH_WORD_LETTERS,
+    MIN_COMPLETION_FREQUENCY, MIN_COMPLETION_LETTERS, MIN_ENGLISH_TAIL_HEAD_LETTERS,
+    MIN_ENGLISH_TAIL_LETTERS, MIN_ENGLISH_WORD_LETTERS, MIN_GENERATED_LETTERS,
+    MIN_PINYIN_LIKE_TAIL_LETTERS, MIN_PREDICTION_LETTERS, PREDICTION_CANDIDATE_HINTS,
+    RECENT_COMMITS, RESCORE_PATHS, SENTENCE_CANDIDATES, SENTENCE_WORD_MAX_CHARS,
+    STATIC_ALTERNATE_SCORE_MARGIN, TIED_SEGMENTATIONS,
+};
+pub use constants::{
+    DEFAULT_AUX_CODE_KEY, DEFAULT_AUX_GATHER_KEY, ENGLISH_CANDIDATES_MAX,
+    EXPLICIT_TRANSITION_WEIGHT, NEURAL_MARGIN, NEURAL_WEIGHT, RESCORE_CONTEXT_CHARS,
+};
 pub use gloss::{FilledGloss, GlossFiller, NoGlossFiller};
 pub use input_log::{
     ChoiceNote, CommitEntry, INPUT_LOG_VERSION, InputLogEntry, InputLogger, InputSource,
@@ -95,6 +113,7 @@ use crate::shuangpin::Layout;
 use crate::traditional::Traditional;
 
 use commit::CommitChain;
+use digit_context::DigitContext;
 
 pub struct Engine {
     /// 静态词库。
@@ -117,6 +136,15 @@ pub struct Engine {
 
     /// 随包年号表（启动时由平台用 [`Self::load_reigns`] 读一次）。缺省为空。
     reigns: Option<crate::shortcut::ReignTable>,
+
+    /// 随包常见错音纠错表（启动时由平台用 [`Self::load_misreadings`] 读一次）。缺省为空。
+    misreadings: Option<crate::misreading::MisreadingTable>,
+
+    /// 常见错音容错与候选正音标注开关（配置 `[general] misreading_correction`，缺省开）。
+    misreading_correction: bool,
+
+    /// 问字模式的拆字表与笔顺表（平台用 [`Self::set_char_tables`] 给目录）。缺省没有。
+    char_tables: crate::chaizi::CharTables,
 
     /// 启用独立日历快捷缩写（`rq` / `sj` / `xq` / `jq` / `jr`，配置 `[general] calendar_shortcuts`，缺省开；双拼 / 注音下这几个缩写是正常音节，不出）。
     calendar_shortcuts: bool,
@@ -153,6 +181,9 @@ pub struct Engine {
     /// 全角标点与引号配对状态。
     punctuation: Punctuation,
 
+    /// 无应用光标前文时的紧邻数字缓存（供常用单位局部加分）。
+    digit_context: DigitContext,
+
     /// 中文标点转换开关。
     full_width_punctuation: bool,
 
@@ -177,8 +208,8 @@ pub struct Engine {
     /// 可选的中文词条释义表（`简体词条 -> 中文释义`），独立于外语学习译文。
     chinese_glossary: crate::ChineseGlossary,
 
-    /// 屏蔽词：候选文本里含有其中任何一个就整条丢掉。自定义短语不过这一关。
-    blocked: Vec<String>,
+    /// 屏蔽词：被其中任何一条挡住的候选整条丢掉。自定义短语不过这一关。
+    blocked: Vec<crate::BlockedWord>,
 
     /// 通讯录（壳读系统通讯录交来，用户在设置里开了才有）：名字并进查词，见 [`Self::set_contacts`]。
     contacts: Option<crate::ContactBook>,
@@ -312,6 +343,9 @@ pub struct Engine {
     /// 这段组句第一键的时刻（算首键到上屏的毫秒）。
     composition_started: Option<Instant>,
 
+    /// 上次把学习数据落盘的时刻。
+    last_flush: Instant,
+
     /// 上一记退格是不是正好把组句删空了：下一记如果是自动重复就吞掉，
     /// 别让它接着删应用里已经上屏的字。
     backspace_emptied: bool,
@@ -342,6 +376,10 @@ pub struct Engine {
 
     /// 学习语言的词汇记录（见过 / 上屏过哪些译词）；缺省不记也不标生词。
     vocabulary: Box<dyn VocabularyTracker>,
+
+    /// 用户开关：是否往生词本记录曝光、上屏、例句与时间线（`[general] vocabulary`）。缺省开；
+    /// 关掉后候选旁仍照常显示译词，但不再标生词、也不写生词本与整句翻译。
+    vocabulary_enabled: bool,
 
     /// 释义兜底：释义表里没有的词上屏后问云端；缺省不问。
     gloss_filler: Box<dyn GlossFiller>,
@@ -412,6 +450,9 @@ pub struct Engine {
 
     /// 注音模式开关，開著時緩衝區裡是注音大千鍵位，查詞前先解成拼音（見 [`crate::zhuyin`]）。
     zhuyin: bool,
+
+    /// 笔画模式开关，开着时缓冲区里是笔画键码（`h`/`s`/`p`/`n`/`z`/`?`/`'`），见 [`crate::stroke`]。
+    stroke: bool,
 
     /// 九宫格 / 十四键方案：缓冲区里是键码（可混着已选定的字母），见 [`crate::nine_key`]。
     nine_key: bool,
@@ -510,141 +551,6 @@ pub struct Engine {
     traditional: Traditional,
 }
 
-/// 英文补全最多几条（`compa` → company / compare / …）。
-const ENGLISH_COMPLETIONS: usize = 3;
-
-/// 中文模式下英文候选的缺省上限：1 条精确词 + 3 条补全，与以前的行为一致。
-pub const ENGLISH_CANDIDATES_MAX: usize = ENGLISH_COMPLETIONS + 1;
-
-/// 原样上屏的字母串至少几个字母才当英文词学：单字母（`a`、`I`）不值得记。
-const MIN_ENGLISH_WORD_LETTERS: usize = 2;
-
-/// 原样上屏的字母串最多几个字母才当英文词学：再长的多半不是一个词，是一整句打不出来的输入
-/// （`yongdockerbushuhenfangbian`），学进去会反过来堵住混输那条路。
-/// 15 是 2026-09-25 按数据定的：用户个人表 1102 条里超过 15 个字母的 9 条全是失败的拼音、无一真词；
-/// 随包英文词表 94568 条里超过 15 个字母的只占 0.69%，而那些词基本都已经在随包表里、不靠学。
-/// 英文模式下不设这个上限：那时敲的本来就是英文。
-const MAX_ENGLISH_WORD_LETTERS: usize = 15;
-
-/// 英文模式一次最多给几条候选：两页足够，再往后没人翻。
-const ENGLISH_MODE_CANDIDATES: usize = 18;
-
-/// 英文补全至少要几个字母：太短的前缀谁都像。
-const MIN_COMPLETION_LETTERS: usize = 3;
-
-/// 中文模式下随包英文词表补全的最低词频（Zipf × 1000，对应 Zipf 3.0 即百万分之一）：
-/// 滤掉 `WSMan` / `Shijiazhuang` / `Wodehouse` / `danseuse` 这类冷门专名与生僻词对简拼和半打拼音的干扰；
-/// 个人英文词表（用户用过的词）不受此门槛限制。
-const MIN_COMPLETION_FREQUENCY: u32 = 3000;
-
-/// 整段末尾当英文词的尾段至少几个字母，前面的拼音头至少几个字母（见 `query::EnglishTail`）。
-const MIN_ENGLISH_TAIL_LETTERS: usize = 2;
-const MIN_ENGLISH_TAIL_HEAD_LETTERS: usize = 2;
-
-/// 尾段自己也是合法拼音时（`fan`、`database`）至少几个字母才考虑英文读法：三个字母的拼音音节太多。
-const MIN_PINYIN_LIKE_TAIL_LETTERS: usize = 4;
-
-/// 句中切到英文的代价（log 概率）：尾段像拼音时英文读法要比拼音读法高出这么多才胜出。拍的，攒够日志后用 `--replay` 调。
-const ENGLISH_SWITCH_PENALTY: f64 = 3.0;
-
-/// 英文词频的下限（Zipf）：没有词频的词按百万分之一算。
-const ENGLISH_ZIPF_FLOOR: f64 = 3.0;
-
-/// emoji、颜文字、符号只配给前几个候选，每个词最多几个、每样一次最多几个。
-/// 颜文字宽，一个词只跟一个，免得把横排撑长。
-const EMOJI_SCAN: usize = 5;
-const EMOJI_PER_WORD: usize = 2;
-const KAOMOJI_PER_WORD: usize = 1;
-const EMOJI_TOTAL: usize = 3;
-
-/// 「日期 / 时间 / 星期」这几个词排在前几条里才跟快捷写法（同 emoji 配词的范围；九宫格 7474 的日期常排第四）：再往后多半是长输入的前缀词。
-const KEYWORD_SCAN: usize = 5;
-
-/// 快捷写法最多几条紧跟第一个词（sj 的十五条全插在前面，会把简拼原来第一页的
-/// 词——世纪、时间——整片推到后面去）。其余垫到候选末尾。
-const INLINE_SHORTCUTS: usize = 3;
-
-/// 自动造词：用户连着选出的两个词，合起来不在词库里、且这条接续已记过这么多次，就记成用户词。
-/// 同一段拼音里连着选出来的（`qingjian` 选 青 再选 简）是「用户把它当一个词打」的强信号，一次就造：
-/// 下次整段与简拼都排在前面，不用逐字再选；选错造出的词只在敲同样的音时出现，可以删掉。
-const AUTO_WORD_THRESHOLD_SAME_BUFFER: u32 = 1;
-
-/// 分两段打的（`qing` 选 青、再打 `jian` 选 简）信号弱一些，要三次，免得 了我 这类虚词接续也成词。
-const AUTO_WORD_THRESHOLD: u32 = 3;
-
-/// 退格撤销最多回看几次上屏：删掉「沃德 书」两个词再重打时，要能找到两个词之前的那一次。
-const RECENT_COMMITS: usize = 4;
-
-/// 全拼选过的词按简拼另记一份选择时键的前缀（`^ss`）：与真在那串键下的选择分开，排序时排在它们后面，
-/// 中英文谁在前也不看它。真的键只有小写字母，不会撞上。
-const ABBREVIATION_CHOICE_PREFIX: char = '^';
-
-/// 前后两个词自动合成的词最多几个字：再长就不是词而是短语了。
-const AUTO_WORD_MAX_CHARS: usize = 4;
-
-/// 一次选中的整句（几个多字词拼成，交易 + 中心）记成用户词的最多几个字：一次接受的长句多半是模型给的首选，
-/// 下次一字不差再打的机会也小（分几次选完的见 [`BUFFER_PHRASE_MAX_CHARS`]）。冻结回放里 4 字与 6 字逐条相同，取宽的。
-const SENTENCE_WORD_MAX_CHARS: usize = 6;
-
-/// 一段拼音分几次选完、合起来记成用户词的最多几个字（整句记忆）：用户逐字纠正过的整句，下次同样的全拼或简拼直接出。
-/// 再长的多半是一大段话，下次一字不差再打一遍的机会很小。
-const BUFFER_PHRASE_MAX_CHARS: usize = 20;
-
-/// 用户自己点选的词，转移记几份；整句路径里顺带的记一份。
-/// 整句是模型自己算出来的，按空格接受它会把这条路径喂回模型，形成自我强化；用户明确改选的词要能压过这种回声。
-pub const EXPLICIT_TRANSITION_WEIGHT: u32 = 2;
-
-/// 拼音短于这个字母数不联想：一两个字母的意图太模糊，白花一次请求。
-const MIN_PREDICTION_LETTERS: usize = 2;
-
-/// 辅码触发键的缺省值（`[general] aux_code_key`）。
-pub const DEFAULT_AUX_CODE_KEY: char = ';';
-
-/// 双拼直接辅码聚拢键的缺省值（`[general] aux_code_gather_key`）。
-pub const DEFAULT_AUX_GATHER_KEY: char = '/';
-
-/// 随联想请求附带的本地候选条数。
-const PREDICTION_CANDIDATE_HINTS: usize = 5;
-
-/// 一次查询最多给壳多少条候选。同音字最多的音节也不到这个数，再往后都是长词，没人会翻到。
-const MAX_CANDIDATES: usize = 500;
-
-/// 神经重打分看 Viterbi 的前几条路径：束宽是 8，再多也没有。
-const RESCORE_PATHS: usize = 6;
-
-/// 长输入最多给几条整句候选（重排后的前几条路径）：一条不够用，长句错一个字就得拆开重打。
-const SENTENCE_CANDIDATES: usize = 3;
-
-/// 接了选词模型时长输入给几条整句候选：词图交出前这么多条不同的整句，由选词模型带上文整句重排，
-/// 重排后只显示前 [`SENTENCE_CANDIDATES`] 条（`trim_sentence_alternates`）。
-const CHOICE_SENTENCE_CANDIDATES: usize = 16;
-
-/// 结构上打平的切分（`shang ou` / `shan gou`）最多比几种，见 [`Engine::sentence_segmentation`]。
-const TIED_SEGMENTATIONS: usize = 3;
-
-/// 短于这么多音节的不给备选整句：1–2 音节词级候选已够用；3 音节起放开多路径与知意/通变重排。
-const ALTERNATE_MIN_SYLLABLES: usize = 3;
-
-/// 静态备选整句相对首条整句的最大允许分差（nat）：落后超过该阈值的强拼路径不挤占词级候选。
-const STATIC_ALTERNATE_SCORE_MARGIN: f64 = 4.5;
-
-/// 短于这么多字母的不让模型直接生成整句：那么短的输入词级候选够用，生成的几十毫秒不值。
-const MIN_GENERATED_LETTERS: usize = 6;
-
-/// 接了生成器时，拼音干净且至少这么多音节，生成的整句才排在词图前面；更短的词图在前（带着个人习惯），生成的排第二。
-/// 短输入上生成器不懂个人习惯，会盖掉用户常打的词；门槛怎么定的见 `docs/notes/crate-notes.md`（qingjian-neural「生成器」）。
-const GENERATED_LEAD_MIN_SYLLABLES: usize = 6;
-
-/// 神经重打分的缺省权重 λ（见 `Engine::neural_weight`）：整句评测集上 0.5 到 1.0 一样好、0.75 最高（见 docs/notes/neural-rescoring.md），
-/// 取 0.5 给个人 n-gram 留余量；回放里看到的「λ 大整句掉」是那把尺子的偏差。
-pub const NEURAL_WEIGHT: f64 = 0.5;
-
-/// 神经重打分的缺省门槛（nat）：路径分落后最优路径超过这么多的不参与重排。缺省不设（4 nat 试过没帮助），留作调参的旋钮。
-pub const NEURAL_MARGIN: f64 = f64::INFINITY;
-
-/// 重打分给模型看的前文：本次会话最近上屏的这么多个字符。
-pub const RESCORE_CONTEXT_CHARS: usize = 64;
-
 impl Engine {
     /// 零声母简写开关（`[general] zero_initial_abbreviation`，缺省关）。
     ///
@@ -666,6 +572,9 @@ impl Engine {
             v_clipboard_cb: false,
             clipboard: std::sync::Arc::new(crate::shortcut::clipboard::NoClipboard),
             reigns: None,
+            misreadings: None,
+            misreading_correction: true,
+            char_tables: Default::default(),
             calendar_shortcuts: true,
             calendar_group_first: false,
             learner: learning::MutedLearner::new(Box::new(NoLearner)),
@@ -673,6 +582,7 @@ impl Engine {
             english: None,
             english_mode: false,
             punctuation: Punctuation::default(),
+            digit_context: DigitContext::default(),
             full_width_punctuation: true,
             half_width_symbols: Vec::new(),
             half_width_period_after_digit: true,
@@ -729,6 +639,7 @@ impl Engine {
             passthrough_pending: String::new(),
             page_turns: 0,
             composition_started: None,
+            last_flush: Instant::now(),
             backspace_emptied: false,
             picked_char: false,
             picked_syllable: None,
@@ -738,6 +649,7 @@ impl Engine {
             meter: Box::new(NoUsageMeter),
             metered: true,
             vocabulary: Box::new(NoVocabularyTracker),
+            vocabulary_enabled: true,
             gloss_filler: Box::new(NoGlossFiller),
             displayed: Vec::new(),
             examples: vocabulary::ExampleCollector::default(),
@@ -758,6 +670,7 @@ impl Engine {
             shuangpin_full_pinyin: false,
             shuangpin_abbreviation: false,
             zhuyin: false,
+            stroke: false,
             nine_key: false,
             keypad: Keypad::Nine,
             nine_key_fuzzy_table: None,

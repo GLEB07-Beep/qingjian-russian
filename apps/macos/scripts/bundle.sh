@@ -58,7 +58,7 @@ if [[ "$SAMPLE_DATA" == 0 && "${QINGJIAN_SKIP_DATA_FETCH:-0}" != 1 ]]; then
   tools/release/data-fetch.sh --platform macos
 fi
 # 构建标识进「关于」页与诊断信息：git 短哈希（工作区有改动加 +）与日期；编译期 option_env! 读
-GIT_REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+GIT_REV="$(git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
 if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then GIT_REV="${GIT_REV}+"; fi
 QINGJIAN_BUILD="${GIT_REV} · $(date +%Y-%m-%d)"
 export QINGJIAN_BUILD
@@ -83,16 +83,16 @@ cp "$BIN_DIR/qingjian-settings" "$SETTINGS_APP/Contents/MacOS/qingjian-settings"
 cp apps/settings/macos/Info.plist "$SETTINGS_APP/Contents/Info.plist"
 # 版本号来自 apps/macos/Cargo.toml（各平台壳版本号独立，不跟 workspace 走），构建号用提交数（单调递增，pkg 升级判断靠它）。
 # 发版之间版本号带 -dev（0.1.2-dev）：本地与 CI 中间构建一眼能与线上包区分；发版提交去掉 -dev 再打标签（docs/notes/release.md）。
-# 开发版再接上 git 短哈希（0.1.3-dev-1a2b3c4，工作区有改动加 +），测试时一眼知道装的是哪个提交；Cargo.toml 里仍只写 -dev。
+# 开发版与测试版再接上 git 短哈希（0.1.3-dev-1a2b3c4、0.1.3-beta.1-1a2b3c4，工作区有改动加 +），测试时一眼知道装的是哪个提交；Cargo.toml 里不写哈希。
 # pkgbuild / distribution 的 version 只认数字点号，去掉预发布后缀；Info.plist 与 pkg 文件名保留完整版本
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' apps/macos/Cargo.toml | head -1)"
-if [[ "$VERSION" == *-dev ]]; then VERSION="${VERSION}-${GIT_REV}"; fi
+if [[ "$VERSION" == *-* ]]; then VERSION="${VERSION}-${GIT_REV}"; fi
 PKG_VERSION="${VERSION%%-*}"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
   -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
 SETTINGS_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' apps/settings/Cargo.toml | head -1)"
-if [[ "$SETTINGS_VERSION" == *-dev ]]; then SETTINGS_VERSION="${SETTINGS_VERSION}-${GIT_REV}"; fi
+if [[ "$SETTINGS_VERSION" == *-* ]]; then SETTINGS_VERSION="${SETTINGS_VERSION}-${GIT_REV}"; fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SETTINGS_VERSION" \
   -c "Set :CFBundleVersion $BUILD_NUMBER" "$SETTINGS_APP/Contents/Info.plist"
 # 卸载脚本随包，装了 pkg 的用户从 Resources 里运行
@@ -106,14 +106,12 @@ cp assets/levels/levels-*.tsv "$APP/Contents/Resources/"
 if [[ "$SAMPLE_DATA" == 0 ]]; then
   # 语言模型（含章·章句完整版）按 models.lock 从模型仓库取（data-fetch.sh）
   cp data/generated/zhangju-full.qjm "$APP/Contents/Resources/"
-  # 随包词库（基础词库、通用扩展词库、成语词库、英文词表与音标表、英语与中文释义表、越南语词表与对照、五笔与笔画码表）：dicts.lock 里列的逐本拷，附加词库放 Resources/dicts/、形码方案放 Resources/schemes/、辅码码表放 Resources/codes/。
+  # 随包词库（基础词库、通用扩展词库、成语词库、英文词表与音标表、英语与中文释义表、越南语词表与对照、五笔、笔画与首部件码表、拆字表与笔顺表）：dicts.lock 里列的逐本拷，附加词库放 Resources/dicts/、形码方案放 Resources/schemes/、辅码码表放 Resources/codes/、单字表放 Resources/chars/。
   # 别的词库与释义表在设置里下载到用户目录，不随包
   while read -r _ _ _ installed; do
     mkdir -p "$(dirname "$APP/Contents/Resources/$installed")"
     cp "data/generated/$installed" "$APP/Contents/Resources/$installed"
   done < <(grep -v '^#' tools/release/dicts.lock)
-  # 笔画码表派生自 CNS11643 筆順資料，许可要求随数据带上原文
-  cp assets/stroke/LICENSE-CNS11643.txt "$APP/Contents/Resources/codes/"
   # 本地整句模型不随包：缺省不用模型，含章·通变与知意都在设置的「实验功能」里下载到用户目录 models/
   # 俄语专版：词库仓库的 dicts.lock 里没有 ru 释义表，随包的俄语释义表在本仓库内维护
   # （assets/glossary/glossary-ru.tsv，5.4 万条），这里现打成 .qj 再随包。其余语种的释义表走上面的 dicts.lock。
@@ -133,6 +131,7 @@ if [[ "$SAMPLE_DATA" == 0 ]]; then
 else
   # 样例只在这里带：和产品数据同放会被当成随包的表，不随包、该下载的释义表就会退到几行的样例上
   cp assets/sample/*.tsv "$APP/Contents/Resources/"
+  cp -R assets/sample/chars "$APP/Contents/Resources/"
   echo "只带样例词库（--sample-data），不是可分发的包"
 fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
